@@ -1082,15 +1082,22 @@ usb_ResetDevice:
 	ld	hl, (rootHub.child)
 	sbc	hl, de
 	jr	nz, usb_ResetDevice.hub
-	ld	a, 12 ; WARNING: This assumes flash wait states port is 3, to get at least 100ms!
-	call	ti.DelayTenTimesAms
+	; USB 2.0 7.1.7.3: at least 100 ms of debounce after the connect
+	; (TATTDB). The delays here keep about 10 % over the spec minimum, for
+	; the tolerance of the CPU clock that times them.
+	ld	hl, 110
+	call	_DelayMs
 	ld	hl, ti.mpUsbPortStsCtrl+1
 	set	ti.bUsbPortReset-8, (hl)
-	ld	a, 6 ; WARNING: This assumes flash wait states port is 3, to get at least 50ms!
-	call	ti.DelayTenTimesAms
+	; 7.1.7.5: a root port drives reset for at least 50 ms (TDRSTR).
+	ld	hl, 55
+	call	_DelayMs
+	ld	hl, ti.mpUsbPortStsCtrl+1
 	res	ti.bUsbPortReset-8, (hl)
-	ld	a, 12 ; WARNING: This assumes flash wait states port is 3, to get at least 10ms per spec... jk 100ms for non-conforming devices!
-	jp	ti.DelayTenTimesAms
+	; 9.2.6.2: 10 ms of reset recovery (TRSTRCY); 100 ms for devices that
+	; need more than the spec allows.
+	ld	hl, 100
+	jp	_DelayMs
 usb_ResetDevice.hub:
 	; A reset returns the device to the default state, as on the root port
 	; (where the port-enable interrupt does this): tear down its endpoints and
@@ -1290,8 +1297,8 @@ usb_ResetDevice.enable.addressed:
 	; SET_ADDRESS recovery: the device may ignore its new address for 2 ms
 	; after the status stage (USB 2.0 9.2.6.3), so wait before ENABLED lets
 	; the application send to it.
-	ld	a, 1 ; WARNING: This assumes flash wait states port is 3, to get at least 10ms (>= 2ms per spec)!
-	call	ti.DelayTenTimesAms
+	ld	hl, 10	; at least 2 ms per spec; 10 ms as before
+	call	_DelayMs
 	ld	iy, (ix+15)
 	ld	a, (iy + reset.setup.wValue+0)
 	ld	iy, (ix+6)
@@ -4375,11 +4382,24 @@ _HubHandler.power:
 	call	_HubHandler.0
 	dec	(iy + hub.setup.wIndex+0)
 	jr	nz, _HubHandler.power
-	ld	a, (iy + hub.desc.bPwrOn2PwrGood)
-	add	a, 3
-	rra
-	srl	a ; WARNING: This assumes flash wait states port is 3, to get at least a*8ms!
-	call	nz, ti.DelayTenTimesAms
+	; 11.23.2.1: wait bPwrOn2PwrGood * 2 ms for the port power to be good;
+	; 2.5 ms per unit, as before, keeps a margin.
+	push	hl
+	push	de
+	or	a, a
+	sbc	hl, hl
+	ld	l, (iy + hub.desc.bPwrOn2PwrGood)
+	ex	de, hl
+	ld	h, d
+	ld	l, e
+	add	hl, hl
+	add	hl, hl
+	add	hl, de	; 5 * bPwrOn2PwrGood
+	srl	h
+	rr	l	; 2.5 * bPwrOn2PwrGood ms
+	call	_DelayMs
+	pop	de
+	pop	hl
 	ex	de, hl
 	add	hl, bc
 	ld	l, endpoint.device
@@ -5417,6 +5437,59 @@ usb_MsToCycles.zbcu:
 	pop	hl
 	pop	de
 	ld	l, a
+	ret
+
+;-------------------------------------------------------------------------------
+; Busy-waits at least hl milliseconds (B5). It counts timer 2 (CPU cycles,
+; 48 000 per millisecond at 48 MHz, as usb_MsToCycles), so unlike the ROM's
+; DelayTenTimesAms it does not get shorter with fewer flash wait states.
+; At a lower CPU speed it is longer (8 times at 6 MHz), never shorter: the
+; speed is in port 1, which unprivileged code reads as 0, so it is not known.
+; Interrupts keep their state.
+; Input:
+;  hl = milliseconds, 0-65535
+; Output:
+;  af = ?
+_DelayMs:
+	ld	a, l
+	or	a, h
+	ret	z
+	push	iy
+	push	ix
+	push	hl
+	push	de
+	push	bc
+	push	hl	; milliseconds left
+	ld	hl, 48000
+	push	hl	; cycles per millisecond
+	call	usb_GetCycleCounter
+	push	hl
+	pop	ix	; deadline, low 24 bits
+_DelayMs.ms:
+	pop	de
+	push	de
+	add	ix, de	; one more millisecond, without drift
+_DelayMs.spin:
+	call	usb_GetCycleCounter	; keeps ix
+	lea	de, ix + 0
+	or	a, a
+	sbc	hl, de	; sign = before the deadline (24-bit, polled often)
+	jp	m, _DelayMs.spin
+	pop	de
+	pop	hl
+	dec	hl
+	push	hl
+	push	de
+	ld	a, l
+	or	a, h
+	jr	nz, _DelayMs.ms
+	pop	de
+	pop	hl
+	pop	bc
+	pop	de
+	pop	hl
+	pop	ix
+	pop	iy
 	ret
 
 ;-------------------------------------------------------------------------------

@@ -54,7 +54,7 @@
   "better": "lower"
  },
  "perf-6mhz/enum/connected_to_enabled_ms_x100": {
-  "value": 24616.0,
+  "value": 27618.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
@@ -66,19 +66,19 @@
   "better": "lower"
  },
  "perf-6mhz/enum/reset_pulse_ms_x100": {
-  "value": 38000,
+  "value": 44100,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf-6mhz/enum/reset_recovery_ms_x100": {
-  "value": 76100,
+  "value": 80200,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf-6mhz/enum/set_address_recovery_ms_x100": {
-  "value": 7000,
+  "value": 8700,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
@@ -120,7 +120,7 @@
   "better": "lower"
  },
  "perf-flash10/enum/connected_to_enabled_ms_x100": {
-  "value": 27645.0,
+  "value": 27675.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
@@ -132,19 +132,19 @@
   "better": "lower"
  },
  "perf-flash10/enum/reset_pulse_ms_x100": {
-  "value": 5400,
+  "value": 5500,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf-flash10/enum/reset_recovery_ms_x100": {
-  "value": 10700,
+  "value": 10100,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf-flash10/enum/set_address_recovery_ms_x100": {
-  "value": 1000,
+  "value": 1100,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
@@ -456,7 +456,7 @@
   "better": "lower"
  },
  "perf/enum/connected_to_enabled_ms_x100": {
-  "value": 27645.0,
+  "value": 27675.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
@@ -468,19 +468,19 @@
   "better": "lower"
  },
  "perf/enum/reset_pulse_ms_x100": {
-  "value": 5400,
+  "value": 5500,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf/enum/reset_recovery_ms_x100": {
-  "value": 10700,
+  "value": 10100,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
  },
  "perf/enum/set_address_recovery_ms_x100": {
-  "value": 1000,
+  "value": 1100,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "higher"
@@ -552,7 +552,7 @@
   "better": "lower"
  },
  "timing/pump_10ms": {
-  "value": 497064.0,
+  "value": 497055.0,
   "unit": "cycles",
   "tolerance": 0.03,
   "better": "lower"
@@ -582,7 +582,7 @@
   "better": "lower"
  },
  "timing/work": {
-  "value": 516313.0,
+  "value": 516349.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
