@@ -5,7 +5,8 @@
  * This is a library for interfacing with the calculator's USB port.  It is very
  * low-level, similar to libusb, with the intention that higher-level libraries
  * can be built on top of it.
- * @warning This library requires general-purpose timer 2, so TIMER2 things from
+ * @warning This library requires general-purpose timer 2 (including its match
+ * registers and interrupt), so TIMER2 things from
  * \c tice.h can't be used between calls to usb_Init() and usb_Cleanup().
  * However, this library exposes a safe way to read the timer 2 counter, which
  * is setup to count up with the CPU clock via usb_GetCycleCounter() et al.
@@ -563,9 +564,12 @@ typedef struct usb_timer usb_timer_t;
 
 /**
  * Type of the function to be called when a timer expires.
+ * It is called from usb_HandleEvents() (and so from usb_WaitForEvents() and
+ * usb_WaitForInterrupt()), never from an interrupt. The timer is no longer
+ * started when its handler runs, so the handler may start, repeat or stop it.
  * @param timer Timer pointer.
  * @return Return USB_SUCCESS or any other value to abort and return from
- * usb_ProcessEvents() with that error.
+ * usb_HandleEvents() with that error.
  */
 typedef usb_error_t (*usb_timer_callback_t)(usb_timer_t *timer);
 
@@ -610,14 +614,14 @@ void usb_Cleanup(void);
 usb_error_t usb_PollTransfers(void);
 
 /**
- * Calls any device or transfer callbacks that have triggered.
+ * Calls any device, transfer or timer callbacks that have triggered.
  * @return An error returned by a callback or USB_SUCCESS.
  */
 usb_error_t usb_HandleEvents(void);
 
 /**
- * Waits for any device or transfer events to occur, then calls their associated
- * callbacks.
+ * Waits for any device, transfer or timer events to occur, then calls their
+ * associated callbacks.
  * @return An error returned by a callback or USB_SUCCESS.
  */
 usb_error_t usb_WaitForEvents(void);
@@ -1232,8 +1236,9 @@ uint32_t usb_MsToCycles(uint16_t ms);
 /* @endcond */
 
 /**
- * Stops a timer.
+ * Stops a timer. Does nothing if the timer is not started.
  * @note May be called from within \c timer->handler itself.
+ * @param timer The timer to stop.
  */
 void usb_StopTimer(usb_timer_t *timer);
 
@@ -1259,7 +1264,17 @@ void usb_StopTimer(usb_timer_t *timer);
 
 /**
  * Starts a timer that expires \p timeout_cycles after calling this function.
+ * A timer that is already started is restarted.
+ *
+ * Expired timers call their handler from usb_HandleEvents(). Between events,
+ * usb_WaitForEvents() and usb_WaitForInterrupt() wake up when the first timer
+ * expires: they use timer 2's match 1 interrupt for this.
  * @note May be called from within \c timer->handler itself.
+ * @note Timers count CPU cycles of timer 2, so the timeout is
+ * at most 2^31 cycles (about 44 seconds at 48 MHz). The millisecond macros
+ * assume 48 MHz: at 6 MHz a timer takes 8 times longer.
+ * @note The timer struct must stay valid until it expires or is stopped, and
+ * all timers are forgotten by usb_Cleanup().
  * @param timer A user allocated struct with \c timer->handler already initialized.
  * @param timeout_cycles Timeout in cpu cycles.
  */
@@ -1267,7 +1282,13 @@ void usb_StartTimerCycles(usb_timer_t *timer, uint32_t timeout_cycles);
 
 /**
  * Starts a timer that expires \p interval_cycles after it last expired.
+ * Each call starts one expiry: to keep repeating, call it again from the
+ * handler. Because each expiry counts from the previous one, the period does
+ * not drift with the time the handler takes. If that time is already past,
+ * the timer expires at the next usb_HandleEvents().
  * @note May be called from within \c timer->handler itself.
+ * @note The timer must have been started with usb_StartTimerCycles() (or
+ * usb_StartTimerMs()) before, so that it has a time it last expired.
  * @param timer A user allocated struct with \c timer->handler already initialized.
  * @param interval_cycles Repeat interval in cpu cycles.
  */

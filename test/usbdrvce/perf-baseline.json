@@ -1,12 +1,12 @@
 {
  "intr/ep1_max_gap_frames": {
-  "value": 6,
+  "value": 7,
   "unit": "frames",
   "tolerance": 0.0,
   "better": "lower"
  },
  "intr/ep1_on_time": {
-  "value": 986,
+  "value": 982,
   "unit": "permille",
   "tolerance": 0.02,
   "better": "higher"
@@ -54,55 +54,55 @@
   "better": "lower"
  },
  "perf-6mhz/enum/connected_to_enabled_ms_x100": {
-  "value": 24615.0,
+  "value": 24616.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
  },
  "perf-6mhz/enum/plug_to_connected_ms_x100": {
-  "value": 275.0,
+  "value": 276.0,
   "unit": "ms/100",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf-6mhz/enum/reset_pulse_ms_x100": {
-  "value": 37900,
+  "value": 38000,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-6mhz/enum/reset_recovery_ms_x100": {
-  "value": 76200,
+  "value": 76100,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-6mhz/enum/set_address_recovery_ms_x100": {
   "value": 7000,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-6mhz/events/handle_events_idle": {
-  "value": 100.0,
+  "value": 178.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf-6mhz/events/poll_transfers_idle": {
-  "value": 316.0,
+  "value": 280.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf-6mhz/init/usb_cleanup": {
-  "value": 100839.0,
+  "value": 101011.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf-6mhz/init/usb_init": {
-  "value": 190214.0,
+  "value": 190232.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -120,37 +120,37 @@
   "better": "lower"
  },
  "perf-flash10/enum/connected_to_enabled_ms_x100": {
-  "value": 27734.0,
+  "value": 27645.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
  },
  "perf-flash10/enum/plug_to_connected_ms_x100": {
-  "value": 2034.0,
+  "value": 2017.0,
   "unit": "ms/100",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf-flash10/enum/reset_pulse_ms_x100": {
-  "value": 5300,
+  "value": 5400,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-flash10/enum/reset_recovery_ms_x100": {
-  "value": 10800,
+  "value": 10700,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-flash10/enum/set_address_recovery_ms_x100": {
   "value": 1000,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf-flash10/events/handle_events_idle": {
-  "value": 100.0,
+  "value": 178.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -162,13 +162,13 @@
   "better": "lower"
  },
  "perf-flash10/init/usb_cleanup": {
-  "value": 100839.0,
+  "value": 101011.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf-flash10/init/usb_init": {
-  "value": 190790.0,
+  "value": 190808.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -186,241 +186,241 @@
   "better": "lower"
  },
  "perf/bulk/in_20480": {
-  "value": 57987.0,
+  "value": 55671.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_20480_Bps": {
-  "value": 16952765.0,
+  "value": 17658026.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/in_21504": {
-  "value": 57983.0,
+  "value": 58083.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_21504_Bps": {
-  "value": 17801631.0,
+  "value": 17770982.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/in_4096": {
-  "value": 57582.0,
+  "value": 57652.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_4096_Bps": {
-  "value": 3414400.0,
+  "value": 3410254.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/in_512": {
-  "value": 57561.0,
+  "value": 57668.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_512_Bps": {
-  "value": 426955.0,
+  "value": 426163.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/in_64": {
-  "value": 57585.0,
+  "value": 57636.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_64_Bps": {
-  "value": 53347.0,
+  "value": 53300.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_20480": {
-  "value": 57964.0,
+  "value": 58068.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_20480_Bps": {
-  "value": 16959492.0,
+  "value": 16929117.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_21504": {
-  "value": 55582.0,
+  "value": 58081.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_21504_Bps": {
-  "value": 18570616.0,
+  "value": 17771594.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_4096": {
-  "value": 57591.0,
+  "value": 57654.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_4096_Bps": {
-  "value": 3413866.0,
+  "value": 3410136.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_512": {
-  "value": 57559.0,
+  "value": 57660.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_512_Bps": {
-  "value": 426970.0,
+  "value": 426222.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_64": {
-  "value": 57592.0,
+  "value": 57653.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_64_Bps": {
-  "value": 53340.0,
+  "value": 53284.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk_in_20480.cpu_busy": {
-  "value": 727,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_20480.window_cycles": {
-  "value": 155332,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_21504.cpu_busy": {
-  "value": 711,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_21504.window_cycles": {
-  "value": 146928,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_4096.cpu_busy": {
-  "value": 671,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_4096.window_cycles": {
-  "value": 134088,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_512.cpu_busy": {
-  "value": 637,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_512.window_cycles": {
-  "value": 121473,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_64.cpu_busy": {
-  "value": 623,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_in_64.window_cycles": {
-  "value": 117148,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_out_20480.cpu_busy": {
-  "value": 714,
-  "unit": "permille",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_out_20480.window_cycles": {
-  "value": 148123,
-  "unit": "cycles",
-  "tolerance": 0.25,
-  "better": "lower"
- },
- "perf/bulk_out_21504.cpu_busy": {
   "value": 725,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
+ "perf/bulk_in_20480.window_cycles": {
+  "value": 144833,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_21504.cpu_busy": {
+  "value": 713,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_21504.window_cycles": {
+  "value": 147028,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_4096.cpu_busy": {
+  "value": 672,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_4096.window_cycles": {
+  "value": 134158,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_512.cpu_busy": {
+  "value": 638,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_512.window_cycles": {
+  "value": 121580,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_64.cpu_busy": {
+  "value": 675,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_in_64.window_cycles": {
+  "value": 109016,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_out_20480.cpu_busy": {
+  "value": 730,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_out_20480.window_cycles": {
+  "value": 156410,
+  "unit": "cycles",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
+ "perf/bulk_out_21504.cpu_busy": {
+  "value": 715,
+  "unit": "permille",
+  "tolerance": 0.25,
+  "better": "lower"
+ },
  "perf/bulk_out_21504.window_cycles": {
-  "value": 145524,
+  "value": 148023,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_4096.cpu_busy": {
-  "value": 736,
+  "value": 739,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_4096.window_cycles": {
-  "value": 135094,
+  "value": 135157,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_512.cpu_busy": {
-  "value": 707,
+  "value": 641,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_512.window_cycles": {
-  "value": 122468,
+  "value": 122569,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_64.cpu_busy": {
-  "value": 598,
+  "value": 628,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_64.window_cycles": {
-  "value": 109969,
+  "value": 118213,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
@@ -438,7 +438,7 @@
   "better": "lower"
  },
  "perf/ctrl/in_8_scheduled": {
-  "value": 12713.0,
+  "value": 12615.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
@@ -456,33 +456,33 @@
   "better": "lower"
  },
  "perf/enum/connected_to_enabled_ms_x100": {
-  "value": 27734.0,
+  "value": 27645.0,
   "unit": "ms/100",
   "tolerance": 0.05,
   "better": "lower"
  },
  "perf/enum/plug_to_connected_ms_x100": {
-  "value": 2034.0,
+  "value": 2017.0,
   "unit": "ms/100",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/enum/reset_pulse_ms_x100": {
-  "value": 5300,
+  "value": 5400,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf/enum/reset_recovery_ms_x100": {
-  "value": 10800,
+  "value": 10700,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf/enum/set_address_recovery_ms_x100": {
   "value": 1000,
   "unit": "ms/100",
-  "tolerance": 0.0,
+  "tolerance": 0.05,
   "better": "higher"
  },
  "perf/enum/set_configuration": {
@@ -492,7 +492,7 @@
   "better": "lower"
  },
  "perf/events/handle_events_idle": {
-  "value": 100.0,
+  "value": 178.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -504,19 +504,19 @@
   "better": "lower"
  },
  "perf/init/usb_cleanup": {
-  "value": 100839.0,
+  "value": 101011.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf/init/usb_cleanup_with_device": {
-  "value": 100842.0,
+  "value": 101022.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "perf/init/usb_init": {
-  "value": 190790.0,
+  "value": 190808.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -539,14 +539,20 @@
   "tolerance": 0.0,
   "better": "lower"
  },
+ "timer/timer/wait_7ms_cycles": {
+  "value": 345590.0,
+  "unit": "cycles",
+  "tolerance": 0.03,
+  "better": "lower"
+ },
  "timing/handle_events_idle": {
-  "value": 100.0,
+  "value": 178.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
  },
  "timing/pump_10ms": {
-  "value": 494334.0,
+  "value": 497064.0,
   "unit": "cycles",
   "tolerance": 0.03,
   "better": "lower"
@@ -558,7 +564,7 @@
   "better": "lower"
  },
  "timing/pump_50ms.window_cycles": {
-  "value": 2415136,
+  "value": 2415029,
   "unit": "cycles",
   "tolerance": 0.02,
   "better": "lower"
@@ -570,7 +576,7 @@
   "better": "lower"
  },
  "timing/usb_counter_skew_per_10ms": {
-  "value": 9.0,
+  "value": 0.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"

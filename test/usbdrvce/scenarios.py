@@ -535,13 +535,12 @@ ALL: List[Scenario] = [
     Scenario(
         name="timer",
         program="timer",
-        expected=["timer.not_early", "timer.one_shot_fires", "timer.one_shot_once",
-                  "timer.repeat_and_stop_in_handler", "timer.stop_cancels"],
-        xfail={
-            "timer.one_shot_fires": "B2",
-            "timer.one_shot_once": "B2",
-            "timer.repeat_and_stop_in_handler": "B2",
-        },
+        expected=["timer.not_early", "timer.one_shot_fires", "timer.one_shot_on_time",
+                  "timer.one_shot_once", "timer.wait_for_events_wakes", "timer.repeat_in_handler",
+                  "timer.repeat_no_drift", "timer.restart_in_handler", "timer.stop_self_in_handler",
+                  "timer.stop_cancels", "timer.expiry_order", "timer.handler_error_returned",
+                  "timer.cleanup_disarms"],
+        timeout_ms=30000,
     ),
     Scenario(
         name="bulk",
@@ -574,6 +573,13 @@ ALL: List[Scenario] = [
         program="timing",
         expected=["timing.empty_window_is_zero", "timing.spin_1ms", "timing.pump_10ms_matches",
                   "timing.param_roundtrip", "timing.usb_counter_is_cpu_clock"],
+    ),
+    Scenario(
+        # D3: the shipped timer example finishes by itself.
+        name="example-timer",
+        program="example-timer",
+        expected=["example.timer_terminates"],
+        timeout_ms=30000,
     ),
     Scenario(
         name="intr",

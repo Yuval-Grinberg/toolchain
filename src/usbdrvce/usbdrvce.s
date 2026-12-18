@@ -158,6 +158,14 @@ hubDescriptor.PortPwrCtrlMask:      .space 1  ; variable
 .equ hubDescriptor.descriptor.bDescriptorType, hubDescriptor.descriptor + descriptor.bDescriptorType - descriptor
 assert (hubDescriptor_size == 9)
 
+; usb_timer_t (usbdrvce.h)
+.struct 0
+timer:
+timer.tick:    .space 4           ; Timer 2 count at which it expires
+timer.next:    .space 3           ; next timer in timerList, sorted by tick
+timer.handler: .space 3
+.equ timer_size, . - timer
+
 ; hub structure
 .struct 0
 hub:
@@ -346,6 +354,7 @@ currentRole:             .space 3
 freeList32Align32:       .space 3
 freeList64Align256:      .space 3
 timerList:               .space 3
+timerArmed:              .space 1  ; non-zero while timer 2 match 1 may interrupt
 resetList:               .space 3
 intrScheduled:           .space 3  ; interrupt endpoints linked into the periodic list
 .irp type, async, intr
@@ -621,6 +630,7 @@ assert (endpoint.smask+2 == endpoint.hubInfo)
 assert (deviceStatus+1 == tempEndpointStatus)
 	ld	(deviceStatus), hl	;0
 	ld	(timerList), hl	;0
+	ld	(timerArmed), a	;0
 	ld	(intrScheduled), hl	;0
 	dec	hl
 	ld	(asyncCleanupReady), hl	;-1
@@ -815,6 +825,7 @@ usb_Cleanup:
 ;	set	7,(hl)
 	call	_Init
 	res	5, (hl)	;ti.flags+$1B
+	call	_DisarmTimers.always
 	ld	hl, ti.mpTmrCtrl+1
 	res	ti.bTmr2CountUp-8, (hl)
 	ret
@@ -831,6 +842,11 @@ usb_WaitForInterrupt:
 	ld	hl, ti.mpIntMask+1
 	di
 	set	ti.bIntUsb-8, (hl)
+	call	_ArmTimers
+	jr	nc, usb_WaitForInterrupt.halt
+	ei	; a timer has already expired: handle it without waiting
+	jr	usb_HandleEvents
+usb_WaitForInterrupt.halt:
 	ei
 	halt
 
@@ -868,6 +884,19 @@ usb_HandleEvents:
 ;
 ;	ld	(hl),ti.bmUsbAsyncSchedEn or 2 shl ti.bUsbFrameListSize or ti.bmUsbRunStop; or ti.bmUsbPeriodicSchedEn
 ;.notHalted:
+	; Timers are in RAM (0xD0xxxx and up), so a started timer makes the top
+	; byte of timerList non-zero. With no timer and nothing armed, skip them.
+	ld	a, (timerList+2)
+	ld	hl, timerArmed
+	or	a, (hl)	; zf = nothing to do, cf = 0
+	call	nz, _HandleTimers
+	ret	nz	; a timer handler's error
+	jr	nc, usb_HandleEvents.usb
+	call	usb_HandleEvents.usb
+	ret	nz
+	inc	a	; a = 0 -> 1: a timer fired, so an event was handled (zf = false, hl = 0)
+	ret
+usb_HandleEvents.usb:
 	or	a, a
 	sbc	hl, hl
 	ld	a, (ti.mpIntStat+1)
@@ -5382,15 +5411,237 @@ usb_GetCounter.di:
 	ret
 
 ;-------------------------------------------------------------------------------
+; Timers (B2). timerList holds the started timers, sorted by tick: the Timer 2
+; count (CPU cycles, counting up since usb_Init) at which each one expires.
+; Ticks compare modulo 2^32, so a timer can expire at most 2^31 cycles ahead.
+; usb_HandleEvents removes expired timers from the list and calls their
+; handlers, in the same context as every other callback. Before
+; usb_WaitForInterrupt halts, Timer 2 match 1 is armed for the first timer, so
+; that the halt ends when the timer expires.
+;-------------------------------------------------------------------------------
 usb_StopTimer:
+	pop	de
+	ex	(sp), iy
+	push	de
+
+; Input:
+;  iy = timer
+; Output:
+;  af, bc, de, hl = ?
+;  timer is not in timerList
+_UnlinkTimer:
+	push	ix
+	ld	ix, timerList - timer.next
+_UnlinkTimer.next:
+	ld	hl, (ix + timer.next)
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	jr	z, _UnlinkTimer.done
+	lea	de, iy + 0
+	sbc	hl, de	; cf = 0
+	jr	z, _UnlinkTimer.found
+	ld	ix, (ix + timer.next)
+	jr	_UnlinkTimer.next
+_UnlinkTimer.found:
+	ld	hl, (iy + timer.next)
+	ld	(ix + timer.next), hl
+_UnlinkTimer.done:
+	pop	ix
 	ret
 
 ;-------------------------------------------------------------------------------
 usb_StartTimerCycles:
-	ret
+	call	usb_GetCycleCounter	; e:hl = now
+	ld	iy, 0
+	add	iy, sp
+	ld	iy, (iy + 3)
+	jr	_StartTimer
 
 ;-------------------------------------------------------------------------------
 usb_RepeatTimerCycles:
+	ld	iy, 0
+	add	iy, sp
+	ld	iy, (iy + 3)
+	ld	hl, (iy + timer.tick + 0)
+	ld	e, (iy + timer.tick + 3)
+
+; Input:
+;  e:hl = base tick
+;  iy = timer
+;  (sp + 6) = cycles
+_StartTimer:
+	push	de
+	push	hl
+	ld	hl, 6 + 6
+	add	hl, sp
+	ld	bc, (hl)
+	inc	hl
+	inc	hl
+	inc	hl
+	ld	a, (hl)
+	pop	hl
+	pop	de
+	add	hl, bc
+	adc	a, e
+	ld	(iy + timer.tick + 0), hl
+	ld	(iy + timer.tick + 3), a
+	call	_UnlinkTimer
+	; Insert after the timers that expire no later, so that timers with equal
+	; ticks fire in the order they were started.
+	push	ix
+	ld	bc, timerList - timer.next
+_StartTimer.next:
+	push	bc
+	pop	ix
+	ld	ix, (ix + timer.next)
+	lea	hl, ix + 0
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	jr	z, _StartTimer.insert
+	ld	hl, (iy + timer.tick + 0)
+	ld	de, (ix + timer.tick + 0)
+	or	a, a
+	sbc	hl, de
+	ld	a, (iy + timer.tick + 3)
+	sbc	a, (ix + timer.tick + 3)
+	jp	m, _StartTimer.insert
+	lea	bc, ix + 0
+	jr	_StartTimer.next
+_StartTimer.insert:
+	ld	(iy + timer.next), ix
+	push	bc
+	pop	ix
+	ld	(ix + timer.next), iy
+	pop	ix
+	ret
+
+; Input:
+;  iy = timer
+; Output:
+;  sf = 0 if the timer has expired
+;  af, bc, de, hl = ?
+_TimerExpired:
+	push	iy
+	call	usb_GetCycleCounter
+	pop	iy
+	ld	bc, (iy + timer.tick + 0)
+	or	a, a
+	sbc	hl, bc
+	ld	a, e
+	sbc	a, (iy + timer.tick + 3)
+	ret
+
+; Called with interrupts disabled, right before halting.
+; Output:
+;  cf = the first timer has already expired (do not halt)
+;  af, bc, de, iy = ?
+;  hl = preserved
+_ArmTimers:
+	push	hl
+	ld	iy, (timerList)
+	lea	hl, iy + 0
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	jr	z, _ArmTimers.none
+	ld	hl, (iy + timer.tick + 0)
+	ld	(ti.mpTmr2Match1 + 0), hl
+	ld	a, (iy + timer.tick + 3)
+	ld	(ti.mpTmr2Match1 + 3), a
+	ld	a, ti.tmr2IntMatch1
+	ld	(ti.mpTmrIntStatus), a	; clear a stale match
+	ld	hl, ti.mpTmrIntMask
+	set	ti.bTmr2IntMatch1, (hl)
+	ld	hl, ti.mpIntMask
+	set	ti.bIntTmr2, (hl)
+	ld	a, h	; non-zero
+	ld	(timerArmed), a
+	; Checked after arming: from here on, an expiry raises the interrupt, so
+	; the halt cannot miss it.
+	call	_TimerExpired
+	pop	hl
+	scf
+	ret	p
+	or	a, a
+	ret
+_ArmTimers.none:
+	pop	hl
+	ret	; cf = 0
+
+; Output:
+;  af, hl = ?
+_DisarmTimers:
+	ld	hl, timerArmed
+	xor	a, a
+	or	a, (hl)
+	ret	z
+	ld	(hl), 0
+_DisarmTimers.always:	; usb_Cleanup: its _Init may already have cleared timerArmed
+	ld	a, i
+	di
+	ld	hl, ti.mpIntMask
+	res	ti.bIntTmr2, (hl)
+	ld	hl, ti.mpTmrIntMask
+	res	ti.bTmr2IntMatch1, (hl)
+	ld	hl, ti.mpTmrIntStatus
+	ld	(hl), ti.tmr2IntMatch1
+	ld	hl, ti.mpIntAck
+	ld	(hl), ti.intTmr2
+	ret	po
+	ei
+	ret
+
+; Calls the handlers of the expired timers. A handler may start, repeat or
+; stop any timer, itself included: it is no longer in the list when called.
+; Output:
+;  zf = no error
+;  cf = a timer fired (when zf)
+;  hl = error | 0
+;  af, bc, de, iy = ?
+_HandleTimers:
+	call	_DisarmTimers
+	ld	hl, (timerList)
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	ret	z	; no timer started: zf, cf = 0, hl = 0
+	or	a, a
+	push	af	; fired = false
+_HandleTimers.next:
+	ld	iy, (timerList)
+	lea	hl, iy + 0
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	jr	z, _HandleTimers.done
+	call	_TimerExpired
+	jp	m, _HandleTimers.done
+	ld	hl, (iy + timer.next)
+	ld	(timerList), hl
+	pop	af
+	push	iy
+	ld	hl, (iy + timer.handler)
+	call	_DispatchEvent.dispatch
+	pop	de
+	scf
+	push	af	; fired = true
+	ld	de, 0
+	or	a, a
+	sbc	hl, de
+	jr	z, _HandleTimers.next
+	pop	bc	; drop fired; zf = false, hl = error
+	ret
+_HandleTimers.done:
+	pop	af	; cf = fired
+	ld	hl, 0
+	jr	c, _HandleTimers.fired
+	cp	a, a	; zf, cf = 0
+	ret
+_HandleTimers.fired:
+	xor	a, a
+	scf	; zf, cf
 	ret
 
 ;-------------------------------------------------------------------------------

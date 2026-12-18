@@ -1,6 +1,7 @@
 #include <usbdrvce.h>
 
-#include <tice.h>
+#include <ti/getcsc.h>
+#include <ti/screen.h>
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -40,6 +41,9 @@ int main() {
         usb_StartTimerMs(&myTimers[i].usbTimer, myTimers[i].interval);
     }
 
+    os_SetCursorPos(NUM_TIMERS + 1, 0);
+    os_PutStrFull("[clear] quits");
+
     do {
         done = true;
         for (i = 0; i != NUM_TIMERS; i++) {
@@ -51,7 +55,7 @@ int main() {
                 done = false;
             }
         }
-    } while (usb_WaitForEvents() == USB_SUCCESS && !done);
+    } while (usb_WaitForEvents() == USB_SUCCESS && !done && os_GetCSC() != sk_Clear);
 
     usb_Cleanup();
 }
