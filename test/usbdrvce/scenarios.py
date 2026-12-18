@@ -668,7 +668,8 @@ ALL: List[Scenario] = [
                   "srl.host_write_after_unplug", "srl.peer_baud"],
         post_check=_srl_host_post_check,
         xfail={
-            # srldrvce: decision pending (2026-12-18), so not changed yet.
+            # Documented only: srldrvce is not changed in this effort
+            # (decision 2026-12-18).
             "srl.host_handle_events_after_unplug": "S2",
             "srl.host_read_after_unplug": "S1",
             "srl.host_write_after_unplug": "S1",
