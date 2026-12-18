@@ -9,6 +9,7 @@
  */
 #include "usbtest.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define MAX_RECORDS 24
@@ -196,13 +197,31 @@ static uint8_t phantoms(void) {
     return n;
 }
 
-static void big_hub(const char *name, const char *test, uint16_t child_pid) {
+/* leave_test, if not NULL: the last port's device then leaves, and the
+ * library must report it. */
+static void big_hub(const char *name, const char *test, uint16_t child_pid,
+                    const char *leave_test) {
     bool ok;
+    char request[24];
+    struct record *last;
     REQUEST_ARG("plug", "%s", name);
     ok = wait_configured(child_pid, 0, 3000);
     NOTE("%s: %u connects, %u enables, hub %s", name, connects, enables,
          hub_record() ? "configured" : "missing");
     CHECK(test, ok, "child %04X not configured (%u devices)", child_pid, live_configured());
+    if (leave_test) {
+        last = ok ? by_pid(child_pid) : NULL;
+        if (last) {
+            uint32_t start = usb_GetCycleCounter();
+            sprintf(request, "disconnect %u", child_pid - CHILD_PID(0));
+            REQUEST_ARG("hub", "%s", request);
+            while (!last->disconnected && usbtest_ms_since(start) < 1000) {
+                service();
+            }
+        }
+        CHECK(leave_test, last && last->disconnected, "%s",
+              last ? "no DISCONNECTED for the last port" : "skipped: not configured");
+    }
     REQUEST("unplug");
     serve_for(100);
     forget_all();
@@ -301,9 +320,9 @@ int main(void) {
     forget_all();
 
     /* D27: hubs with more than 7 ports. */
-    big_hub("hub7", "hub.seven_ports", CHILD_PID(7));
-    big_hub("hub8", "hub.eight_ports", CHILD_PID(8));
-    big_hub("hub15", "hub.fifteen_ports", CHILD_PID(15));
+    big_hub("hub7", "hub.seven_ports", CHILD_PID(7), "hub.seven_ports_last_leaves");
+    big_hub("hub8", "hub.eight_ports", CHILD_PID(8), NULL);
+    big_hub("hub15", "hub.fifteen_ports", CHILD_PID(15), NULL);
 
     usb_Cleanup();
     DONE();
