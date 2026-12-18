@@ -113,6 +113,11 @@ srl_error_t srl_Open(srl_device_t *srl,
 /**
  * Closes and deinitializes a serial device. This function should be
  * called on the \c USB_DEVICE_DISCONNECTED_EVENT in the USB handler callback.
+ * @warning When a device is unplugged while it is open, the
+ *          \c usb_HandleEvents call that processes the unplug can return a
+ *          non-zero value that is not a \c usb_error_t. Your event handler
+ *          still receives \c USB_DEVICE_DISCONNECTED_EVENT. Rely on that
+ *          event, not on this return value.
  * @param srl SRL device structure.
  */
 void srl_Close(srl_device_t *srl);
@@ -126,6 +131,10 @@ void srl_Close(srl_device_t *srl);
           Should be at least \p length bytes long.
  * @param length Number of bytes to read.
  * @return The number of bytes read, or a negative number upon error.
+ * @warning After the device is unplugged, this returns 249
+ *          (\c SRL_ERROR_DEVICE_DISCONNECTED as an unsigned byte), not a
+ *          negative number. Detect a disconnect with
+ *          \c USB_DEVICE_DISCONNECTED_EVENT, not with this return value.
  */
 int srl_Read(srl_device_t *srl,
              void *data,
@@ -139,6 +148,10 @@ int srl_Read(srl_device_t *srl,
  * @param data Data to write to serial.
  * @param length Number of bytes to write.
  * @return The number of bytes written, or a negative number upon error.
+ * @warning After the device is unplugged, this returns 249
+ *          (\c SRL_ERROR_DEVICE_DISCONNECTED as an unsigned byte), not a
+ *          negative number. Detect a disconnect with
+ *          \c USB_DEVICE_DISCONNECTED_EVENT, not with this return value.
  */
 int srl_Write(srl_device_t *srl,
               const void *data,
