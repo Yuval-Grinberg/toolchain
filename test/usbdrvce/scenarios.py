@@ -584,17 +584,9 @@ ALL: List[Scenario] = [
                   "intr.ep3_polled_every_32_frames", "intr.ep4_polled_every_128_frames"],
         post_check=_intr_post_check,
         xfail={
-            # B13: the periodic walk follows a stale third link byte and
-            # resets the calculator during the first polling second.
-            "<scenario>": "B13 (periodic walk follows a stale link byte)",
-            "frame.advances_once_per_ms": "B13",
-            "frame.low_bits_zero_at_full_speed": "B13",
-            "intr.transfers_complete": "B13",
-            "intr.flsz0_init": "B13",
-            "intr.ep1_polled_every_1_frames": "B13",
-            "intr.ep2_polled_every_8_frames": "B13",
-            "intr.ep3_polled_every_32_frames": "B13",
-            "intr.ep4_polled_every_128_frames": "B13",
+            # B14: with USB_INIT_FLSZ_0, _CreateEndpoint writes through a
+            # bit count instead of the endpoint and resets the calculator.
+            "<scenario>": "B14 (FLSZ_0 SetConfiguration with an interrupt endpoint)",
             "intr.flsz0_set_configuration_is_schedule_full": "D15",
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },

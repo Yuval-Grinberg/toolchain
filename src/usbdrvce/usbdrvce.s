@@ -4930,8 +4930,13 @@ usb_PollTransfers.intr:
 	pop	bc
 	jr	nc, usb_PollTransfers.periodic.error
 	bit_mask	endpoint.flags.freed, (ix + (endpoint.flags - endpoint))
-	ld	ix, (ix + (endpoint.next - endpoint))
-	ld	e, ixl
+	; Periodic links are only maintained in their low 16 bits (see
+	; _ScheduleEndpoint and _CleanupEndpoint), and endpoints share the
+	; periodic list's 64K page: keep ixu rather than trusting the third byte.
+	ld	e, (ix + (endpoint.next - endpoint)+0)
+	ld	a, (ix + (endpoint.next - endpoint)+1)
+	ld	ixh, a
+	ld	ixl, e
 	jr	z, usb_PollTransfers.intr
 	or	a, a
 usb_PollTransfers.periodic.done:
