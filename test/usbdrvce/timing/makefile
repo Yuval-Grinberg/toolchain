@@ -7,8 +7,12 @@ DESCRIPTION = "usbdrvce test timing"
 COMPRESSED = NO
 ARCHIVED = NO
 
-CFLAGS = -Wall -Wextra -Oz -I../common
-CXXFLAGS = -Wall -Wextra -Oz -I../common
+# The library headers of this checkout, not the installed CEdev ones, so a
+# branch that changes a prototype is tested with it.
+LIBHEADERS = -I../../../src/usbdrvce -I../../../src/srldrvce -I../../../src/msddrvce
+
+CFLAGS = -Wall -Wextra -Oz -I../common $(LIBHEADERS)
+CXXFLAGS = -Wall -Wextra -Oz -I../common $(LIBHEADERS)
 
 # ----------------------------
 
