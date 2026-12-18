@@ -15,7 +15,7 @@ payload, all little endian::
     11 u8  transfer type
     12 u8  direction (1 = IN / device to host)
     13 u8  timer mode
-    14 u16 reserved
+    14 u16 frame index (FRINDEX) when the emulator sent the event; 0 from the peer
     16 u32 timer microseconds, or argument count for INIT
     20 ... payload: transfer data, or NUL separated INIT arguments
 """
@@ -100,6 +100,7 @@ class Event:
     direction: int = 0
     timer_mode: TimerMode = TimerMode.NONE
     timer_us: int = 0
+    frindex: int = 0  # controller FRINDEX (125 us microframes) when sent; not encoded
     args: List[str] = field(default_factory=list)
     buffer: Optional[bytes] = None
 
@@ -131,13 +132,13 @@ def decode(frame: bytes) -> Event:
     if len(frame) < HEADER.size:
         raise ValueError("short bridge frame")
     (etype, flags, speed, version, length, mps, status, address, endpoint,
-     xtype, direction, tmode, _reserved, word) = HEADER.unpack_from(frame)
+     xtype, direction, tmode, frindex, word) = HEADER.unpack_from(frame)
     if version != VERSION:
         raise ValueError(f"bridge protocol version {version}, expected {VERSION}")
     payload = frame[HEADER.size:]
     ev = Event(type=EventType(etype), host=bool(flags & F_HOST),
                deferred=bool(flags & F_DEFERRED), supports_hnp=bool(flags & F_HNP),
-               pending=bool(flags & F_PENDING), speed=Speed(speed & 3))
+               pending=bool(flags & F_PENDING), speed=Speed(speed & 3), frindex=frindex)
     if ev.type == EventType.INIT:
         ev.args = [a.decode() for a in payload.split(b"\0")[:word]] if word else []
     elif ev.type in (EventType.TRANSFER_REQUEST, EventType.TRANSFER_RESPONSE):

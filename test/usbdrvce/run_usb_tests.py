@@ -134,6 +134,7 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
     params = dict(sc.params)
     params.update(args.params)
     ctx = Context(h, sc.factory, args.verbose, sc.name, params)
+    ctx.factories = sc.factories
     done = None
     start = time.time()
     try:
@@ -176,7 +177,12 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
         if ctx.server and ctx.server.errors:
             results.append(Result(sc.name, "<peer>", "ERROR", ctx.server.errors[0]))
         if sc.post_check:
-            for test, outcome, detail in sc.post_check(ctx):
+            for item in sc.post_check(ctx):
+                if item[0] == "metric":
+                    _, mid, value, unit, tol = item
+                    ctx.metrics.append(perf.Metric(sc.name, mid, value, unit, tol))
+                    continue
+                test, outcome, detail = item
                 seen[test] = Result(sc.name, test, outcome, detail)
     except HeadlessError as e:
         regs = h.cmd("regs", check=False) if h.proc.poll() is None else f"exit {h.proc.returncode}"

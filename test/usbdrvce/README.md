@@ -55,6 +55,11 @@ it are in `common/usbtest.h`:
   halted, from CEmu's halted-cycle counter) and `x.window_cycles`.
 * **Parameters:** `usbtest_param("name", default)` asks the runner for a
   value. It comes from the scenario's `params` or from `--param name=value`.
+* **Bus side:** the bridge stamps every event with the controller's
+  FRINDEX, so a peer model can record when the host actually polled it. A
+  scenario's `post_check` can then yield `("metric", id, value, unit, tol)`
+  along with its test results. The `intr` scenario reports the polling gap of
+  each interrupt endpoint this way.
 
 The runner writes every metric to `metrics.json` in the work directory and
 compares the metrics with `perf-baseline.json`. Each entry there has a value, a

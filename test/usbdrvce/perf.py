@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 HIGHER_IS_BETTER = {"B/s"}
+HIGHER_IS_BETTER_IDS = ("_on_time",)  # permille shares where more is better
 DEFAULT_TOLERANCE = {"B/s": 0.02, "permille": 0.02}
 
 
@@ -50,7 +51,8 @@ def save(path: str, metrics: List[Metric], old: Dict[str, dict]) -> None:
             "unit": m.unit,
             "tolerance": prev.get("tolerance",
                                   m.tolerance or DEFAULT_TOLERANCE.get(m.unit, 0.0)),
-            "better": prev.get("better", "higher" if m.unit in HIGHER_IS_BETTER else "lower"),
+            "better": prev.get("better", "higher" if m.unit in HIGHER_IS_BETTER or
+                               m.id.endswith(HIGHER_IS_BETTER_IDS) else "lower"),
         }
     with open(path, "w") as f:
         json.dump(dict(sorted(out.items())), f, indent=1)

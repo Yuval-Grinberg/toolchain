@@ -419,3 +419,24 @@ class VendorTestDevice(LoopbackDevice):
                 return TransferStatus.COMPLETED, bytes(i & 0xFF for i in range(value))[:length]
             return TransferStatus.STALLED, None
         return super().request(bm, req, value, index, length, data, stage)
+
+
+class InterruptDevice(Device):
+    """Vendor device with one interrupt IN endpoint per entry of `intervals`
+    (addresses 0x81, 0x82, ...), each answering 8 bytes. `polls[ep]` records
+    the controller frame index (FRINDEX) of every poll."""
+
+    def __init__(self, intervals=(1, 8, 32, 255), **kw):
+        eps = b"".join(endpoint_descriptor(0x81 + i, 3, 8, iv) for i, iv in enumerate(intervals))
+        cfg = configuration_descriptor(1, interface_descriptor(0, endpoints=len(intervals)) + eps)
+        super().__init__(configs=[cfg], **kw)
+        self.intervals = list(intervals)
+        self.polls: Dict[int, List[int]] = {1 + i: [] for i in range(len(intervals))}
+        for ep in self.polls:
+            self.endpoints[(ep, 1)] = self._make_handler(ep)
+
+    def _make_handler(self, ep):
+        def handler(ev: Event):
+            self.polls[ep].append(ev.frindex)
+            return TransferStatus.COMPLETED, bytes([ep, len(self.polls[ep]) & 0xFF]) + bytes(6)
+        return handler

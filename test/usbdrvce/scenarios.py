@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from cemu_usb_peer.device import Fault, LoopbackDevice, VendorTestDevice
+from cemu_usb_peer.device import Fault, InterruptDevice, LoopbackDevice, VendorTestDevice
 from cemu_usb_peer.protocol import TransferType
 
 
@@ -27,6 +27,7 @@ class Scenario:
     post_check: Optional[Callable] = None
     seed: Optional[int] = None  # override the runner's CEMU_SEED
     params: Dict[str, int] = field(default_factory=dict)  # answers to REQ param
+    factories: Dict[str, Callable[[], object]] = field(default_factory=dict)  # REQ plug <name>
 
     def on_request(self, ctx, word: str, arg: str) -> None:
         handler = REQUESTS.get(word)
@@ -36,7 +37,7 @@ class Scenario:
 
 
 def _plug(ctx, arg):
-    ctx.plug()
+    ctx.plug(ctx.factories[arg] if arg else None)
 
 
 def _unplug(ctx, arg):
@@ -57,6 +58,33 @@ def _sync(ctx, arg):
 def _param(ctx, arg):
     name, addr, default = arg.split()
     ctx.param(name, int(addr, 16), int(default))
+
+
+def _intr_post_check(ctx):
+    """Polling gaps seen by the peer, in frames (FRINDEX >> 3, modulo 2048)."""
+    models = [m for m in (ctx.server.models if ctx.server else []) if isinstance(m, InterruptDevice)]
+    if not models:
+        return
+    dev = models[0]
+    for ep, interval in zip(sorted(dev.polls), dev.intervals):
+        expect = 1 << (interval.bit_length() - 1)  # rounded down to a power of two
+        frames = [f >> 3 for f in dev.polls[ep]]
+        gaps = [(b - a) % 2048 for a, b in zip(frames, frames[1:])]
+        test = f"intr.ep{ep}_polled_every_{expect}_frames"
+        # The program polls for about a second.
+        if len(frames) < 900 // expect:
+            yield test, "FAIL", f"only {len(frames)} polls (expected about {1000 // expect})"
+            continue
+        hist = {g: gaps.count(g) for g in sorted(set(gaps))}
+        on_time = gaps.count(expect) / len(gaps)
+        # Every poll should land exactly one interval after the previous one.
+        # At interval 1 the next transfer is queued from the completion
+        # callback, so a slow event loop can miss a frame: allow 5 %.
+        ok = min(gaps) == expect and (on_time >= 0.95 if expect == 1 else max(gaps) == expect)
+        yield (test, "PASS" if ok else "FAIL",
+               f"bInterval {interval}: {len(frames)} polls, gaps {hist}")
+        yield ("metric", f"ep{ep}_max_gap_frames", max(gaps), "frames", 0.0)
+        yield ("metric", f"ep{ep}_on_time", round(1000 * on_time), "permille", 0.02)
 
 
 def _fault(ctx, arg):
@@ -196,5 +224,36 @@ ALL: List[Scenario] = [
         program="timing",
         expected=["timing.empty_window_is_zero", "timing.spin_1ms", "timing.pump_10ms_matches",
                   "timing.param_roundtrip", "timing.usb_counter_is_cpu_clock"],
+    ),
+    Scenario(
+        name="intr",
+        program="intr",
+        factories={
+            "intr": lambda: InterruptDevice(),
+            "isoc": lambda: LoopbackDevice(isoc=True),
+        },
+        expected=["intr.configured", "intr.interval_rounding", "intr.transfers_complete",
+                  "frame.advances_once_per_ms", "frame.low_bits_zero_at_full_speed",
+                  "intr.flsz0_init", "intr.flsz0_set_configuration_is_schedule_full",
+                  "isoc.set_configuration_with_isoc_in_alt0",
+                  "intr.ep1_polled_every_1_frames", "intr.ep2_polled_every_8_frames",
+                  "intr.ep3_polled_every_32_frames", "intr.ep4_polled_every_128_frames"],
+        post_check=_intr_post_check,
+        xfail={
+            # B13: the periodic walk follows a stale third link byte and
+            # resets the calculator during the first polling second.
+            "<scenario>": "B13 (periodic walk follows a stale link byte)",
+            "frame.advances_once_per_ms": "B13",
+            "frame.low_bits_zero_at_full_speed": "B13",
+            "intr.transfers_complete": "B13",
+            "intr.flsz0_init": "B13",
+            "intr.ep1_polled_every_1_frames": "B13",
+            "intr.ep2_polled_every_8_frames": "B13",
+            "intr.ep3_polled_every_32_frames": "B13",
+            "intr.ep4_polled_every_128_frames": "B13",
+            "intr.flsz0_set_configuration_is_schedule_full": "D15",
+            "isoc.set_configuration_with_isoc_in_alt0": "D4",
+        },
+        timeout_ms=30000,
     ),
 ]
