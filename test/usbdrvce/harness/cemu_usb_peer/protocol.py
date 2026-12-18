@@ -148,7 +148,9 @@ def decode(frame: bytes) -> Event:
         ev.xfer_type, ev.direction = TransferType(xtype), direction & 1
         ev.buffer = bytes(payload) if flags & F_BUFFER else None
     elif ev.type == EventType.TIMER:
-        ev.timer_mode, ev.timer_us = TimerMode(tmode), word
+        # The emulator leaves its own timer events' mode unset: don't trust it.
+        mode = TimerMode(tmode) if tmode in TimerMode._value2member_map_ else TimerMode.NONE
+        ev.timer_mode, ev.timer_us = mode, word
     return ev
 
 

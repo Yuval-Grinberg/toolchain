@@ -11,7 +11,9 @@ from typing import Callable, Dict, List, Optional
 
 from cemu_usb_peer.device import (Fault, InterruptDevice, LoopbackDevice, VendorTestDevice,
                                   device_descriptor)
+from cemu_usb_peer.host import Host
 from cemu_usb_peer.hub import Hub
+from cemu_usb_peer.protocol import TransferStatus
 from cemu_usb_peer.protocol import TransferType
 
 
@@ -95,6 +97,84 @@ def _hub_post_check(ctx):
     yield from ()
 
 
+def _dev_script(host, halt=False):
+    """Host side of T-dev; see dev/src/main.c for the matching device side.
+    With halt, the dev-halt scenario: configure, then only the halt test."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None and
+                            device[8:12] == bytes([0x34, 0x12, 0x0C, 0xDE]),
+                            host.results.get("enumerate"))
+    if halt:
+        status = yield from host.set_configuration(1)
+        r["host.set_configuration"] = (status == done, status)
+        yield from _dev_halt_script(host)
+        return
+    status, langids = yield from host.get_descriptor(3, 0, 255)
+    status, product = yield from host.get_descriptor(3, 1, 255, langid=0x0409)
+    text = product[2:].decode("utf-16-le", "replace") if product else None
+    r["host.string_descriptor"] = (text == "usbdrvce test", f"{langids!r} {text!r}")
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == done, status)
+    status, data = yield from host.control(0x80, 0x08, 0, 0, 1)
+    r["host.get_configuration"] = (status == done and data == b"\x01", f"{status} {data!r}")
+    status, data = yield from host.control(0x80, 0x00, 0, 0, 2)
+    r["host.get_status"] = (status == done and data is not None and len(data) == 2,
+                            f"{status} {data!r}")
+    # D23: the library STALLs GET_INTERFACE and SET_INTERFACE.
+    status, data = yield from host.control(0x81, 0x0A, 0, 0, 1)
+    r["host.get_interface"] = (status == done and data == b"\x00", f"{status} {data!r}")
+    status, _ = yield from host.control(0x01, 0x0B, 0, 0, 0)
+    r["host.set_interface_alt0"] = (status == done, status)
+    status, data = yield from host.control(0xC0, 0x02, 0, 0, 4)
+    r["host.vendor_in"] = (status == done and data == b"PONG", f"{status} {data!r}")
+    status, _ = yield from host.control(0x40, 0x01, 0, 0, 4, b"\x01\x02\x03\x04")
+    r["host.vendor_out"] = (status == done, status)
+    status, data = yield from host.control(0xC0, 0x7F, 0, 0, 4)
+    r["host.unknown_vendor_request_stalls"] = (status == TransferStatus.STALLED,
+                                               f"{status} {data!r}")
+    echoes = []
+    for size in (1, 40, 64):
+        payload = bytes((size + i) & 0xFF for i in range(size))
+        status = yield from host.bulk_out(2, payload, timeout_ms=1000)
+        st_in, data = yield from host.bulk_in(1, size, timeout_ms=1000)
+        echoes.append(status == done and st_in == done and data == payload)
+    r["host.bulk_echo"] = (all(echoes), echoes)
+    r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
+
+
+def _dev_halt_script(host):
+    r = host.results
+    done = TransferStatus.COMPLETED
+    # D13: the device halts its OUT endpoint with a receive pending.
+    yield from host.until(lambda: host.flags.get("halted"), 2000)
+    status = yield from host.bulk_out(2, b"x", timeout_ms=50)
+    r["host.halted_out_stalls"] = (status == TransferStatus.STALLED, status)
+    status, _ = yield from host.control(0x02, 0x01, 0, 0x02, 0)  # CLEAR_FEATURE(HALT)
+    r["host.clear_halt"] = (status == done, status)
+    status = yield from host.bulk_out(2, b"after", timeout_ms=1000)
+    st_in, data = yield from host.bulk_in(1, 5, timeout_ms=1000)
+    r["host.bulk_after_clear_halt"] = (status == done and data == b"after",
+                                       f"{status} {st_in} {data!r}")
+
+
+def _dev_post_check(ctx):
+    host = ctx.model
+    if not isinstance(host, Host):
+        return
+    if host.error:
+        yield "host.script", "FAIL", host.error
+    for test, result in host.results.items():
+        if test.startswith("host."):
+            ok, detail = result
+            yield test, "PASS" if ok else "FAIL", "" if ok else str(detail)
+
+
+def _sync_halted(ctx, arg):
+    ctx.model.flags["halted"] = True
+
+
 def _sync(ctx, arg):
     addr, label, window = arg.split()
     ctx.sync(int(addr, 16), label, int(window))
@@ -152,7 +232,8 @@ def _fault(ctx, arg):
 
 
 REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
-            "sync": _sync, "param": _param, "hub": _hub_request}
+            "sync": _sync, "param": _param, "hub": _hub_request,
+            "sync-halted": _sync_halted}
 
 
 def _bulk_post_check(ctx):
@@ -173,8 +254,10 @@ ALL: List[Scenario] = [
     Scenario(
         name="stale",
         program="stale",
+        # B9: the stale RX FIFO status came from a CEmu bug (IN requests from
+        # the OS link raised OUT FIFO status), fixed in CEmu 47eb0a88. The
+        # test stays as a guard; real hardware is checked separately.
         expected=["stale.no_fifo_events_unplugged", "stale.survived"],
-        xfail={"stale.no_fifo_events_unplugged": "B9"},
     ),
     Scenario(
         name="init",
@@ -303,6 +386,48 @@ ALL: List[Scenario] = [
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },
         timeout_ms=30000,
+    ),
+    Scenario(
+        name="dev",
+        program="dev",
+        factory=lambda: Host(_dev_script),
+        expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
+                  "dev.endpoint_max_packet_size", "dev.max_packet_size_null_is_zero",
+                  "dev.vendor_out_data", "dev.bulk_echo",
+                  "host.enumerated", "host.string_descriptor", "host.set_configuration",
+                  "host.get_configuration", "host.get_status", "host.get_interface",
+                  "host.set_interface_alt0", "host.vendor_in", "host.vendor_out",
+                  "host.unknown_vendor_request_stalls", "host.bulk_echo",
+                  "host.no_unexpected_dma"],
+        post_check=_dev_post_check,
+        params={"halt": 0},
+        xfail={
+            "dev.max_packet_size_null_is_zero": "D22",
+            "host.get_interface": "D23",
+            "host.set_interface_alt0": "D23",
+        },
+        timeout_ms=30000,
+    ),
+    Scenario(
+        # Its own scenario because on master the halt never returns (B17).
+        name="dev-halt",
+        program="dev",
+        factory=lambda: Host(lambda host: _dev_script(host, halt=True)),
+        expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
+                  "dev.halt_cancels_pending", "dev.bulk_after_clear_halt",
+                  "host.enumerated", "host.set_configuration", "host.halted_out_stalls",
+                  "host.clear_halt", "host.bulk_after_clear_halt"],
+        post_check=_dev_post_check,
+        params={"halt": 1},
+        xfail={
+            "<scenario>": "B17",
+            "dev.halt_cancels_pending": "B17",
+            "dev.bulk_after_clear_halt": "B17",
+            "host.halted_out_stalls": "B17",
+            "host.clear_halt": "B17",
+            "host.bulk_after_clear_halt": "B17",
+        },
+        timeout_ms=15000,
     ),
     Scenario(
         name="hub",

@@ -8,7 +8,10 @@ USB peers. They are the runtime source of truth for the library's behaviour.
   PASS|FAIL`, `NOTE`, `REQ <word>` and `DONE` lines on the debug console.
 * **Peer side:** `harness/cemu_usb_peer` answers CEmu's `bridge` USB backend
   (CEmu `core/usb/bridge.md`). It has a configurable device model with fault
-  injection (`device.py`) and a mass-storage model (`msd.py`).
+  injection (`device.py`), a mass-storage model (`msd.py`), a hub
+  (`hub.py`) with devices behind its ports, and a scriptable host
+  (`host.py`) for the calculator in the device role (`dev` and `dev-halt`
+  scenarios).
 * **Runner:** `run_usb_tests.py` does the following:
   1. Boots CEmu once, loads the libraries and saves the state.
   2. For each scenario in `scenarios.py`, starts from that state, sends and
@@ -87,6 +90,10 @@ profile by instruction address) against a fixed loop (`profcal/`).
 mismatch between the docs and the code. Those tests are reported as `XFAIL`.
 A fix removes its entry, and from then on the test must pass. An expected
 failure that unexpectedly passes is reported as `XPASS` and fails the run.
+
+A scenario that is expected to hang (the program never reports `DONE`) maps
+`<scenario>` to its audit item, as `dev-halt` does for B17. Give such a test
+its own scenario, so the hang does not hide other results.
 
 ## Determinism
 
