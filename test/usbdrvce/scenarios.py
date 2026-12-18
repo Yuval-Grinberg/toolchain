@@ -81,7 +81,7 @@ def _hub(ports, populated):
 
 
 def _hub_request(ctx, arg):
-    """REQ hub connect|disconnect|bounce <port>"""
+    """REQ hub connect|disconnect|bounce|swap <port>"""
     action, port = arg.split()
     port = int(port)
     hub = ctx.model
@@ -94,6 +94,13 @@ def _hub_request(ctx, arg):
         # status reporting the connection: B4's window.
         hub.connect(port, _child(port))
         hub.after_port_status[port] = lambda h, p: h.disconnect(p.number)
+    elif action == "swap":
+        # Unplug the port's device, and plug another one (idProduct
+        # 0x1100 + port) right after the host has read the status reporting
+        # the disconnect: B4's window on a port that has a device.
+        hub.disconnect(port)
+        hub.after_port_status[port] = lambda h, p: h.connect(
+            p.number, LoopbackDevice(device_desc=device_descriptor(pid=0x1100 + p.number)))
     else:
         raise RuntimeError(f"unknown hub request {arg!r}")
 
@@ -761,13 +768,15 @@ ALL: List[Scenario] = [
                   "hub.reset_child_is_async", "hub.reset_child_reenabled",
                   "hub.child_bulk_after_reset", "hub.disable_child_not_supported",
                   "hub.hotplug_connect", "hub.hotplug_bulk", "hub.hotplug_disconnect",
-                  "hub.bounce_not_lost", "hub.unplug_disconnects_children",
+                  "hub.bounce_not_lost", "hub.swap_not_lost",
+                  "hub.unplug_disconnects_children",
                   "hub.seven_ports", "hub.eight_ports", "hub.fifteen_ports"],
         post_check=_hub_post_check,
         xfail={
             "hub.reset_child_reenabled": "B16 (re-reset uses the stale address)",
             "hub.child_bulk_after_reset": "B16",
             "hub.bounce_not_lost": "B4",
+            "hub.swap_not_lost": "B4",
             "hub.eight_ports": "D27",
             "hub.fifteen_ports": "D27",
         },

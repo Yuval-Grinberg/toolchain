@@ -283,6 +283,13 @@ int main(void) {
     serve_for(1000);
     CHECK("hub.bounce_not_lost", phantoms() == 0, "%u device(s) stuck as connected", phantoms());
 
+    /* B4 on a port with a device: port 1's device leaves, and another one
+     * arrives right after the hub reports the disconnect. */
+    REQUEST_ARG("hub", "%s", "swap 1");
+    CHECK("hub.swap_not_lost", wait_configured(0x1101, 0, 1500) && one->disconnected,
+          "%s", one->disconnected ? "the new device on port 1 was never configured"
+                                  : "no DISCONNECTED for the old device");
+
     /* Unplugging the hub takes its children with it. */
     REQUEST("unplug");
     serve_for(100);
