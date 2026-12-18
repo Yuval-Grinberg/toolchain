@@ -584,9 +584,6 @@ ALL: List[Scenario] = [
                   "intr.ep3_polled_every_32_frames", "intr.ep4_polled_every_128_frames"],
         post_check=_intr_post_check,
         xfail={
-            # B14: with USB_INIT_FLSZ_0, _CreateEndpoint writes through a
-            # bit count instead of the endpoint and resets the calculator.
-            "<scenario>": "B14 (FLSZ_0 SetConfiguration with an interrupt endpoint)",
             "intr.flsz0_set_configuration_is_schedule_full": "D15",
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },

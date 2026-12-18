@@ -3064,7 +3064,11 @@ _CreateEndpoint.intr:
 	jr	z, _CreateEndpoint.schedule
 	ld	e, 350-0x100
 _CreateEndpoint.schedule:
+	; With USB_INIT_FLSZ_0, _ScheduleEndpoint is just "scf; ret" and leaves de
+	; holding the bit time above instead of the endpoint: keep it here.
+	push	iy
 	call	_ScheduleEndpoint
+	pop	de
 	rr	a
 	ld	a, iyl
 	ccf
@@ -3073,6 +3077,12 @@ _CreateEndpoint.schedule:
 	pop	iy
 	ld	(iy + (endpoint.offset - endpoint)), a
 	ld	hl, USB_ERROR_SCHEDULE_FULL
+	ret	z
+	; Not linked into any frame and its bandwidth was never counted, so
+	; _CleanupEndpoint must not try to unlink it: give it the isochronous
+	; type (3 -> 1), which it simply frees.
+assert (INTERRUPT_TRANSFER & ~(1 << 1) == ISOCHRONOUS_TRANSFER)
+	res	1, (iy + (endpoint.transferInfo - endpoint))
 	ret
 _CreateEndpoint.async:
 	ld	hl, (dummyHead.next)
