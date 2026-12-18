@@ -7,9 +7,10 @@ static unsigned role_events;
 static usb_role_t last_role;
 static bool in_init;
 static unsigned role_events_in_init;
-/* Events of the first usb_HandleEvents after usb_Init. On hardware (OS
- * 5.8.1) that call found the device Idle and Wakeup interrupts pending and
- * took 2381 cycles; CEmu has neither (178 cycles). */
+/* Events from usb_Init to the end of the first pump. On hardware (OS
+ * 5.8.1, cable plugged in) usb_Init leaves the device Idle and Wakeup
+ * interrupts pending and the first usb_HandleEvents clears them (2850
+ * cycles with a NULL callback); CEmu raises neither. */
 static bool first_pump;
 
 /* PHY TMSR (bit 0 Unplug), OTG CSR bits 16-19 (B session end, B session
@@ -47,6 +48,7 @@ int main(void) {
     error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
     in_init = false;
     usb_state("right after usb_Init");
+    first_pump = true;  /* record events until the first pump below ends */
     CHECK("init.returns_success", error == USB_SUCCESS, "usb_Init -> %d", error);
     CHECK("init.role_changed_during_init", role_events_in_init == 1,
           "role events during usb_Init: %u", role_events_in_init);
@@ -59,6 +61,15 @@ int main(void) {
         uint32_t a = usb_GetCycleCounter();
         usbtest_pump(5);
         uint32_t b = usb_GetCycleCounter();
+        first_pump = false;
+        {
+            char list[8 * 3 + 1] = "none";
+            for (uint8_t i = 0; i < first_pump_len; i++) {
+                sprintf(list + i * 3, "%02X ", first_pump_events[i]);
+            }
+            NOTE("events of the first usb_HandleEvents calls (5 ms pump): %s", list);
+            usb_state("after them");
+        }
         uint32_t ms = (b - a) / 48000u;
         CHECK("init.cycle_counter_advances", ms >= 5 && ms <= 7, "5 ms pump took %lu ms",
               (unsigned long)ms);
@@ -72,24 +83,7 @@ int main(void) {
         CHECK("init.counter_rate", diff >= 700 && diff <= 1000, "4 ms advanced counter by %u", diff);
     }
 
-    usb_state("before the first HandleEvents");
-    first_pump = true;
-    {
-        uint32_t t = usb_GetCycleCounter();
-        error = usb_HandleEvents();
-        t = usb_GetCycleCounter() - t;
-        first_pump = false;
-        CHECK("init.handle_events_idle", error == USB_SUCCESS, "HandleEvents failed");
-        NOTE("first HandleEvents took %lu cycles", (unsigned long)t);
-    }
-    {
-        char list[8 * 4 + 1] = "none";
-        for (uint8_t i = 0; i < first_pump_len; i++) {
-            sprintf(list + i * 3, "%02X ", first_pump_events[i]);
-        }
-        NOTE("events of the first HandleEvents: %s", list);
-        usb_state("after it");
-    }
+    CHECK("init.handle_events_idle", usb_HandleEvents() == USB_SUCCESS, "HandleEvents failed");
 
     /* After cleanup every API reports USB_ERROR_SYSTEM (usbInited != 1). */
     usb_Cleanup();
