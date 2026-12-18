@@ -1,0 +1,262 @@
+/*
+ * Phase 3b: timing and cost of the library on master (plan rows P-init,
+ * P-enum, P-ctrl, P-bulk, P-events, P-mem). Peer: LoopbackDevice that NAKs
+ * an empty bulk IN. Every value is a METRIC line. The scenario's post check
+ * adds the bus-side timings (reset pulse, recovery, SET_ADDRESS recovery).
+ *
+ * Param "enum_only" stops after enumeration, and "cpu6" runs at 6 MHz (the
+ * perf-6mhz and perf-flash10 scenarios, for the reset timing of B5/R8).
+ *
+ * Bus time in CEmu is not a bus figure: the peer answers at once and CEmu
+ * enforces no full-speed bandwidth limit, so a transfer takes about one frame
+ * whatever its size. Metrics bound to the frame phase (control and bulk
+ * round trips, plug timing) are report-only (tolerance 1.0: only a doubling
+ * fails --perf). The library's own costs (init, cleanup, idle calls,
+ * schedule_call, set_configuration, stack) must match exactly.
+ */
+#include <stdio.h>
+#include <string.h>
+#include <sys/power.h>
+#include <usbdrvce.h>
+
+#include "usbtest.h"
+
+#define CYCLES_PER_MS 48000UL
+
+static usb_device_t device;
+static volatile bool enabled, async_done;
+static volatile uint32_t t_connected, t_enabled;
+static uint8_t buffer[0x6000];
+
+static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
+    (void)data;
+    if (event == USB_DEVICE_CONNECTED_EVENT) {
+        t_connected = usbtest_now();
+        usb_ResetDevice(event_data);
+    } else if (event == USB_DEVICE_ENABLED_EVENT) {
+        t_enabled = usbtest_now();
+        device = event_data;
+        enabled = true;
+    }
+    return USB_SUCCESS;
+}
+
+static usb_error_t async_callback(usb_endpoint_t endpoint, usb_transfer_status_t status,
+                                  size_t transferred, usb_transfer_data_t *data) {
+    (void)endpoint; (void)status; (void)transferred; (void)data;
+    async_done = true;
+    return USB_SUCCESS;
+}
+
+/* Stack depth: paint below the current stack pointer, run, find the lowest
+ * byte touched. */
+#define PAINT_BYTES 2048
+static uint8_t *paint_low;
+
+static void __attribute__((noinline)) stack_paint(void) {
+    uint8_t here;
+    paint_low = &here - PAINT_BYTES;
+    memset(paint_low, 0xA5, PAINT_BYTES - 64);
+}
+
+static unsigned stack_used(const uint8_t *top) {
+    const uint8_t *p = paint_low;
+    while (p < top && *p == 0xA5) {
+        p++;
+    }
+    return (unsigned)(top - p);
+}
+
+static uint32_t ms_x100(uint32_t cycles) {
+    return cycles * 100 / CYCLES_PER_MS;
+}
+
+static void control_costs(void) {
+    static const usb_control_setup_t get_status = {
+        USB_DEVICE_TO_HOST | USB_STANDARD_REQUEST | USB_RECIPIENT_DEVICE, 0, 0, 0, 2};
+    static const usb_control_setup_t get_device8 = {
+        USB_DEVICE_TO_HOST | USB_STANDARD_REQUEST | USB_RECIPIENT_DEVICE, 6, 0x0100, 0, 8};
+    static const usb_control_setup_t set_config = {
+        USB_HOST_TO_DEVICE | USB_STANDARD_REQUEST | USB_RECIPIENT_DEVICE, 9, 1, 0, 0};
+    size_t got;
+    {
+        TIME_BEGIN(t);
+        usb_DefaultControlTransfer(device, &set_config, NULL, 3, &got);
+        uint32_t c = usbtest_now() - t_start - usbtest_read_cost;
+        METRIC_TOL("ctrl/no_data_blocking", c, "cycles", "1.0");
+    }
+    {
+        TIME_BEGIN(t);
+        usb_DefaultControlTransfer(device, &get_status, buffer, 3, &got);
+        uint32_t c = usbtest_now() - t_start - usbtest_read_cost;
+        METRIC_TOL("ctrl/in_2_blocking", c, "cycles", "1.0");
+    }
+    {
+        TIME_BEGIN(t);
+        usb_DefaultControlTransfer(device, &get_device8, buffer, 3, &got);
+        uint32_t c = usbtest_now() - t_start - usbtest_read_cost;
+        METRIC_TOL("ctrl/in_8_blocking", c, "cycles", "1.0");
+    }
+    {
+        async_done = false;
+        TIME_BEGIN(t);
+        usb_ScheduleDefaultControlTransfer(device, &get_device8, buffer, async_callback, NULL);
+        while (!async_done) {
+            usb_HandleEvents();
+        }
+        uint32_t c = usbtest_now() - t_start - usbtest_read_cost;
+        METRIC_TOL("ctrl/in_8_scheduled", c, "cycles", "1.0");
+    }
+    {
+        /* Library cost alone: schedule, then the callback, with no waiting. */
+        TIME_BEGIN(t);
+        async_done = false;
+        usb_ScheduleDefaultControlTransfer(device, &get_device8, buffer, async_callback, NULL);
+        TIME_END(t, "ctrl/schedule_call");
+        while (!async_done) {
+            usb_HandleEvents();
+        }
+    }
+}
+
+static void bulk_costs(void) {
+    static const size_t sizes[] = { 64, 512, 4096, 0x5000, 0x5400 };
+    usb_endpoint_t out = usb_GetDeviceEndpoint(device, 0x02);
+    usb_endpoint_t in = usb_GetDeviceEndpoint(device, 0x81);
+    char id[40];
+    size_t done;
+    for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+        size_t n = sizes[k];
+        uint32_t c;
+        memset(buffer, (int)k, n);
+        sprintf(id, "begin:bulk_out_%u", (unsigned)n);
+        usbtest_sync(id);
+        {
+            TIME_BEGIN(t);
+            usb_BulkTransfer(out, buffer, n, 3, &done);
+            c = usbtest_now() - t_start - usbtest_read_cost;
+        }
+        sprintf(id, "end:bulk_out_%u@0.25", (unsigned)n);
+        usbtest_sync(id);
+        sprintf(id, "bulk/out_%u", (unsigned)n);
+        METRIC_TOL(id, c, "cycles", "1.0");
+        sprintf(id, "bulk/out_%u_Bps", (unsigned)n);
+        METRIC_TOL(id, (uint32_t)((uint64_t)n * 48000000 / (c ? c : 1)), "B/s", "1.0");
+
+        sprintf(id, "begin:bulk_in_%u", (unsigned)n);
+        usbtest_sync(id);
+        {
+            TIME_BEGIN(t);
+            usb_BulkTransfer(in, buffer, n, 3, &done);
+            c = usbtest_now() - t_start - usbtest_read_cost;
+        }
+        sprintf(id, "end:bulk_in_%u@0.25", (unsigned)n);
+        usbtest_sync(id);
+        CHECK(k == 0 ? "perf.bulk_in_64" : k == 1 ? "perf.bulk_in_512" : k == 2 ? "perf.bulk_in_4096"
+              : k == 3 ? "perf.bulk_in_20480" : "perf.bulk_in_21504",
+              done == n, "%u of %u bytes", (unsigned)done, (unsigned)n);
+        sprintf(id, "bulk/in_%u", (unsigned)n);
+        METRIC_TOL(id, c, "cycles", "1.0");
+        sprintf(id, "bulk/in_%u_Bps", (unsigned)n);
+        METRIC_TOL(id, (uint32_t)((uint64_t)n * 48000000 / (c ? c : 1)), "B/s", "1.0");
+    }
+}
+
+int main(void) {
+    usb_error_t error;
+    uint32_t t_plug;
+    uint8_t top = 0;  /* its address marks the top of the painted stack */
+    size_t length;
+    static uint8_t config[64];
+
+    NOTE("start");
+    unsigned enum_only = usbtest_param("enum_only", 0);
+    if (usbtest_param("cpu6", 0)) {
+        boot_Set6MHzMode();
+    }
+    usbtest_stopwatch_start();
+
+    /* P-init */
+    {
+        TIME_BEGIN(t);
+        error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+        TIME_END(t, "init/usb_init");
+    }
+    CHECK("perf.init", error == USB_SUCCESS, "-> %d", error);
+    {
+        TIME_BEGIN(t);
+        usb_Cleanup();
+        TIME_END(t, "init/usb_cleanup");
+    }
+    stack_paint();
+    usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    METRIC("mem/stack_usb_init", stack_used(&top), "bytes");
+
+    /* P-events: idle costs */
+    {
+        TIME_BEGIN(t);
+        usb_HandleEvents();
+        TIME_END(t, "events/handle_events_idle");
+    }
+    {
+        TIME_BEGIN(t);
+        usb_PollTransfers();
+        TIME_END(t, "events/poll_transfers_idle");
+    }
+
+    /* P-enum: plug to CONNECTED and to ENABLED (the plug happens at the
+     * runner's next slice, so these carry a slice of jitter). */
+    usbtest_profile(true, "enumeration");
+    stack_paint();
+    t_plug = usbtest_now();
+    REQUEST("plug");
+    usbtest_wait(&enabled, 3000);
+    if (enabled) {
+        /* At once after ENABLED: the bus gap from SET_ADDRESS's status stage
+         * to this SETUP is then the library's own SET_ADDRESS recovery. */
+        static uint8_t first[8];
+        size_t got;
+        usb_GetDescriptor(device, USB_DEVICE_DESCRIPTOR, 0, first, sizeof(first), &got);
+    }
+    METRIC("mem/stack_enumeration", stack_used(&top), "bytes");
+    usbtest_profile(false, "enumeration");
+    CHECK("perf.enabled", enabled, "no ENABLED event");
+    if (!enabled) {
+        usb_Cleanup();
+        DONE();
+        return 0;
+    }
+    METRIC_TOL("enum/plug_to_connected_ms_x100", ms_x100(t_connected - t_plug), "ms/100", "1.0");
+    METRIC_TOL("enum/connected_to_enabled_ms_x100", ms_x100(t_enabled - t_connected), "ms/100",
+               "0.05");
+    if (enum_only) {
+        usb_Cleanup();
+        boot_Set48MHzMode();
+        DONE();
+        return 0;
+    }
+
+    error = usb_GetDescriptor(device, USB_CONFIGURATION_DESCRIPTOR, 0, config, sizeof(config),
+                              &length);
+    if (error == USB_SUCCESS) {
+        TIME_BEGIN(t);
+        error = usb_SetConfiguration(device, (usb_configuration_descriptor_t *)config, length);
+        TIME_END(t, "enum/set_configuration");
+    }
+    CHECK("perf.configured", error == USB_SUCCESS, "-> %d", error);
+
+    control_costs();
+    usbtest_profile(true, "bulk");
+    stack_paint();
+    bulk_costs();
+    METRIC("mem/stack_bulk", stack_used(&top), "bytes");
+    usbtest_profile(false, "bulk");
+
+    {
+        TIME_BEGIN(t);
+        usb_Cleanup();
+        TIME_END(t, "init/usb_cleanup_with_device");
+    }
+    DONE();
+    return 0;
+}

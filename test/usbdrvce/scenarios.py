@@ -39,6 +39,8 @@ class Scenario:
     # Launch the program this many times; param "run" is the launch index.
     # between_runs(ctx, run) is called after each DONE, before the next launch.
     runs: int = 1
+    # Headless commands sent once before the first launch (e.g. flash-cycles).
+    headless_setup: List[str] = field(default_factory=list)
     between_runs: Optional[Callable] = None
 
     def on_request(self, ctx, word: str, arg: str) -> None:
@@ -198,6 +200,36 @@ def _sync(ctx, arg):
     ctx.sync(int(addr, 16), label, int(window))
 
 
+def _profile(ctx, arg):
+    """REQ profile on|off <addr> <label> <stub>: see harness/libprofile.py."""
+    import libprofile
+    state, addr, label, stub = arg.split()
+    if state == "on":
+        if not hasattr(ctx, "lib_base"):
+            ctx.lib_base, match = libprofile.find_base(ctx.h, int(stub, 16))
+            ctx.lib_size = len(libprofile.text_bytes())
+            if match < 0.8:
+                raise RuntimeError(f"library base {ctx.lib_base:06X} matches only "
+                                   f"{match:.0%} of usbdrvce.o: rebuild the object")
+        ctx.h.cmd(f"pc-profile on {ctx.lib_base:06X} {ctx.lib_base + ctx.lib_size:06X}")
+    else:
+        path = os.path.join(ctx.workdir, f"{ctx.scenario}-{label}.prof")
+        ctx.h.cmd(f"pc-profile save {path}")
+        ctx.h.cmd("pc-profile off")
+        with open(path, "rb") as f:
+            data = f.read()
+        # The file holds the profiled range, or the whole address space.
+        lo = 0 if len(data) == ctx.lib_size * 4 else ctx.lib_base * 4
+        per, text = libprofile.report(data[lo:lo + ctx.lib_size * 4], ctx.lib_base)
+        with open(path[:-5] + "-profile.txt", "w") as f:
+            f.write(text + "\n")
+        ctx.profiles = getattr(ctx, "profiles", {})
+        ctx.profiles[label] = per
+        if ctx.verbose:
+            print("\n".join(f"    {line}" for line in text.splitlines()))
+    ctx.h.cmd(f"poke {int(addr, 16):06X} 01")
+
+
 def _param(ctx, arg):
     name, addr, default = arg.split()
     ctx.param(name, int(addr, 16), int(default))
@@ -251,7 +283,7 @@ def _fault(ctx, arg):
 
 REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
             "sync": _sync, "param": _param, "hub": _hub_request,
-            "sync-halted": _sync_halted}
+            "sync-halted": _sync_halted, "profile": _profile}
 
 
 def _bulk_post_check(ctx):
@@ -325,6 +357,48 @@ def _srl_device_script(host):
     st_in, data = yield from host.bulk_in(3, 11, timeout_ms=3000)
     r["host.serial_echo"] = (status == done and data == b"ping serial",
                              f"{status} {st_in} {data!r}")
+
+
+def _frames(a: int, b: int) -> float:
+    """Milliseconds between two FRINDEX values (125 us units, mod 0x4000)."""
+    return ((b - a) & 0x3FFF) / 8
+
+
+def _perf_post_check(ctx):
+    """Bus-side enumeration timing from the peer's timeline (USB 2.0 §7.1.7):
+    root-port reset at least 50 ms (TDRSTR), reset recovery at least 10 ms
+    (TRSTRCY), SET_ADDRESS recovery at least 2 ms (TDSETADDR)."""
+    model = ctx.model
+    if model is None:
+        return
+    tl = model.timeline
+    power = next((f for f, w in tl if w == "power"), None)
+    reset = next((f for f, w in tl if w == "reset"), None)
+    setups = [(i, f, w) for i, (f, w) in enumerate(tl) if w.startswith("setup ")]
+    if power is None or reset is None or not setups:
+        yield "perf.bus_timeline", "FAIL", f"timeline incomplete: {tl[:6]}"
+        return
+    pulse = _frames(power, reset)
+    recovery = _frames(reset, setups[0][1])
+    yield ("metric", "enum/reset_pulse_ms_x100", int(pulse * 100), "ms/100", 0)
+    yield ("metric", "enum/reset_recovery_ms_x100", int(recovery * 100), "ms/100", 0)
+    yield ("perf.reset_pulse_at_least_50ms", "PASS" if pulse >= 50 else "FAIL", f"{pulse} ms")
+    yield ("perf.reset_recovery_at_least_10ms", "PASS" if recovery >= 10 else "FAIL",
+           f"{recovery} ms")
+    # "setup <bmRequestType><bRequest>...": bRequest 05 is SET_ADDRESS
+    set_address = next(((i, f) for i, f, w in setups if w.split()[1][2:4] == "05"), None)
+    if set_address is not None:
+        i = set_address[0]
+        status = next((f for f, w in tl[i + 1:] if w.startswith("ep0 ")), None)
+        nxt = next((f for f, w in tl[i + 1:] if w.startswith("setup ")), None)
+        if status is not None and nxt is not None:
+            gap = _frames(status, nxt)
+            yield ("metric", "enum/set_address_recovery_ms_x100", int(gap * 100), "ms/100", 0)
+            yield ("perf.set_address_recovery_at_least_2ms", "PASS" if gap >= 2 else "FAIL",
+                   f"{gap} ms")
+    if ctx.verbose:
+        for f, w in tl[:40]:
+            print(f"    timeline {f:5d} {w}")
 
 
 MSD_BLOCKS = 8192  # msd/src/main.c expects this layout
@@ -549,6 +623,39 @@ ALL: List[Scenario] = [
         expected=["os.init", "os.device_configured", "host.enumerated",
                   "host.set_configuration", "os.link_after_cleanup"],
         post_check=_dev_post_check,
+    ),
+    Scenario(
+        name="perf",
+        program="perf",
+        factory=lambda: LoopbackDevice(nak_when_empty=True),
+        expected=["perf.init", "perf.enabled", "perf.configured", "perf.bulk_in_64",
+                  "perf.bulk_in_512", "perf.bulk_in_4096", "perf.bulk_in_20480",
+                  "perf.bulk_in_21504", "perf.reset_pulse_at_least_50ms",
+                  "perf.reset_recovery_at_least_10ms", "perf.set_address_recovery_at_least_2ms"],
+        post_check=_perf_post_check,
+        timeout_ms=60000,
+    ),
+    Scenario(
+        # B5/R8: the reset delays are OS busy-waits, which run from flash.
+        name="perf-6mhz",
+        program="perf",
+        factory=lambda: LoopbackDevice(nak_when_empty=True),
+        params={"enum_only": 1, "cpu6": 1},
+        expected=["perf.init", "perf.enabled", "perf.reset_pulse_at_least_50ms",
+                  "perf.reset_recovery_at_least_10ms", "perf.set_address_recovery_at_least_2ms"],
+        post_check=_perf_post_check,
+        timeout_ms=60000,
+    ),
+    Scenario(
+        name="perf-flash10",
+        program="perf",
+        factory=lambda: LoopbackDevice(nak_when_empty=True),
+        params={"enum_only": 1},
+        headless_setup=["flash-cycles 10"],
+        expected=["perf.init", "perf.enabled", "perf.reset_pulse_at_least_50ms",
+                  "perf.reset_recovery_at_least_10ms", "perf.set_address_recovery_at_least_2ms"],
+        post_check=_perf_post_check,
+        timeout_ms=60000,
     ),
     Scenario(
         name="srl-host",

@@ -83,6 +83,12 @@ caught:
 
 That run must fail on `timing/work` alone.
 
+The `perf` scenarios are the Phase 3b baseline. They measure init, enumeration, control, bulk, idle-call and stack costs. The peer's bus timeline (`Peer.timeline`, FRINDEX of each reset and SETUP) gives the reset pulse, reset recovery and SET_ADDRESS recovery, which are checked against USB 2.0's minimums. `perf-6mhz` and `perf-flash10` repeat the enumeration at 6 MHz and with older flash timing (`Scenario.headless_setup`).
+
+Metrics bound to the USB frame phase are report-only (tolerance 1.0). A CPU-busy window can carry a tolerance in its end label: `usbtest_sync("end:x@0.25")`.
+
+`usbtest_profile(true|false, "label")` profiles the library's code between the two calls. The runner finds where LibLoad put usbdrvce and maps CEmu's `pc-profile` to the symbols of `src/usbdrvce/usbdrvce.o` (`harness/libprofile.py`; needs the CEdev binutils on PATH). It writes `<scenario>-<label>-profile.txt` (cycles per function) to the work directory. The object must match the library under test; the runner checks this.
+
 `harness/tests/check_pc_profile.py` checks CEmu's `pc-profile` (a cycle
 profile by instruction address) against a fixed loop (`profcal/`).
 

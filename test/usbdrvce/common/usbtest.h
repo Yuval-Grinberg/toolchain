@@ -121,6 +121,19 @@ static void usbtest_sync(const char *label) {
     usbtest_sync_start = usbtest_now();
 }
 
+/* REQ profile on|off <addr> <label> <usb_Init stub>: the runner profiles the
+ * library's code (CEmu pc-profile) between "on" and "off" and writes a report
+ * of cycles per library function, labelled <label>. The stub's address lets
+ * the runner find where LibLoad put the library. */
+static void usbtest_profile(bool on, const char *label) {
+    static struct usbtest_handshake hs;
+    hs.done = 0;
+    dbg_printf("REQ profile %s %06X %s %06X\n", on ? "on" : "off", (unsigned)&hs, label,
+               (unsigned)usb_Init);
+    while (!hs.done) {
+    }
+}
+
 /* REQ param <name> <addr> <default>: returns the scenario's or the command
  * line's value for name (run_usb_tests.py --param name=value). */
 static unsigned usbtest_param(const char *name, unsigned fallback) {

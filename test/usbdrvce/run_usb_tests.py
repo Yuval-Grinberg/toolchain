@@ -76,9 +76,11 @@ class Context:
         so the halted cycles between the two snapshots are the window's."""
         halted = self.stats()[1]
         kind, _, name = label.partition(":")
+        name, _, tol = name.partition("@")
         if kind == "end" and name in self.syncs:
             self.metrics += perf.busy_metrics(self.scenario, name, window,
-                                              halted - self.syncs.pop(name))
+                                              halted - self.syncs.pop(name),
+                                              float(tol) if tol else 0.0)
         elif kind == "begin":
             self.syncs[name] = halted
         self.h.cmd(f"poke {addr:06X} 01")
@@ -170,6 +172,8 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
     try:
         h.send(program)
         h.run(300)
+        for command in sc.headless_setup:
+            h.cmd(command)
         name = os.path.splitext(os.path.basename(program))[0]
         consumed = 0
         for run in range(sc.runs):

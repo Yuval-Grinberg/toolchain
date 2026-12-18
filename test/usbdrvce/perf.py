@@ -94,9 +94,12 @@ def write(path: str, metrics: List[Metric]) -> None:
         f.write("\n")
 
 
-def busy_metrics(scenario: str, label: str, window: int, halted: int) -> List[Metric]:
-    """CPU busy share of a window of `window` cycles with `halted` of them halted."""
+def busy_metrics(scenario: str, label: str, window: int, halted: int,
+                 tolerance: float = 0.0) -> List[Metric]:
+    """CPU busy share of a window of `window` cycles with `halted` of them halted.
+    tolerance (from "end:<label>@<tol>") covers windows bound to the USB frame,
+    whose length and busy share move with the frame phase when code changes."""
     busy = round(1000 * (window - halted) / window) if window else 0
     # windows end on time-based conditions, so their length is not exact
-    return [Metric(scenario, f"{label}.cpu_busy", busy, "permille"),
-            Metric(scenario, f"{label}.window_cycles", window, "cycles", 0.02)]
+    return [Metric(scenario, f"{label}.cpu_busy", busy, "permille", tolerance),
+            Metric(scenario, f"{label}.window_cycles", window, "cycles", tolerance or 0.02)]

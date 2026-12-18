@@ -83,11 +83,26 @@ class Peer:
 
     def __init__(self):
         self.log: List[str] = []
+        # (FRINDEX, what) for bus events, for timing from the bus side:
+        # "power" (reset start), "reset" (reset end), "setup <8 bytes hex>",
+        # "ep0 in|out <len>". FRINDEX counts 125 us microframes mod 0x4000.
+        self.timeline: List[Tuple[int, str]] = []
         self.timer_request: Optional[Tuple[int, int]] = None  # (mode, useconds)
 
     def handle(self, ev: Event) -> Event:
         reply = Event(type=EventType.NO_EVENT, host=self.host, speed=self.speed)
         t = ev.type
+        if len(self.timeline) < 20000:
+            if t == EventType.POWER:
+                self.timeline.append((ev.frindex, "power"))
+            elif t == EventType.RESET:
+                self.timeline.append((ev.frindex, "reset"))
+            elif t == EventType.TRANSFER_REQUEST and ev.endpoint == 0:
+                if ev.xfer_type == TransferType.SETUP:
+                    self.timeline.append((ev.frindex, "setup " + (ev.buffer or b"")[:8].hex()))
+                else:
+                    self.timeline.append((ev.frindex, f"ep0 {'in' if ev.direction else 'out'} "
+                                                      f"{ev.length}"))
         if t == EventType.INIT:
             self.on_init(ev, reply)
         elif t == EventType.RESET:
