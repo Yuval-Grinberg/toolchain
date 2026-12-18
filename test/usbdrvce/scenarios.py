@@ -43,6 +43,14 @@ class Scenario:
     # Headless commands sent once before the first launch (e.g. flash-cycles).
     headless_setup: List[str] = field(default_factory=list)
     between_runs: Optional[Callable] = None
+    # Phase 7: expected failures on real hardware only, each with a reason
+    # (hw/run_hw_tests.py merges it with xfail).
+    hw_xfail: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def needs_peer(self) -> bool:
+        """True when the scenario needs a USB peer (a CEmu model, a gadget or a PC)."""
+        return bool(self.factory or self.factories or self.plug_at_start)
 
     def on_request(self, ctx, word: str, arg: str) -> None:
         handler = REQUESTS.get(word)
@@ -570,6 +578,18 @@ ALL: List[Scenario] = [
         },
     ),
     Scenario(
+        # A replug while the application does not call usb_HandleEvents.
+        name="replug",
+        program="replug",
+        factory=lambda: LoopbackDevice(),
+        expected=["replug.enabled", "replug.busy_enabled", "replug.busy_disabled"],
+        xfail={
+            "replug.busy_enabled": "B19",
+            "replug.busy_disabled": "B19",
+        },
+        timeout_ms=20000,
+    ),
+    Scenario(
         name="ctrl",
         program="ctrl",
         factory=lambda: VendorTestDevice(),
@@ -638,6 +658,14 @@ ALL: List[Scenario] = [
         program="timing",
         expected=["timing.empty_window_is_zero", "timing.spin_1ms", "timing.pump_10ms_matches",
                   "timing.param_roundtrip", "timing.usb_counter_is_cpu_clock"],
+    ),
+    Scenario(
+        # Phase 7 H-core / F9: the OS jump-table entries for VBUS power.
+        name="hwcheck",
+        program="hwcheck",
+        expected=["hwcheck.enable_vbus_supply", "hwcheck.disable_vbus_supply",
+                  "hwcheck.boot_entries_are_jumps"],
+        timeout_ms=10000,
     ),
     Scenario(
         # D3: the shipped timer example finishes by itself.

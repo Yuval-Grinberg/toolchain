@@ -102,21 +102,18 @@ int main(void) {
     CHECK("enum.address_zero_after_disable", address == 0, "address %u after disable", address);
     usb_UnrefDevice(device);
 
-    /* Re-enable through a reset, then re-plug many times (B1). */
-    clear_flags();
-    REQUEST("replug");
+    /* Re-enable through a reset, then re-plug many times (B1). The flags are
+     * cleared before each request: in the hardware mode the replug, and the
+     * events, happen while the request waits for [enter]. */
     ok = 0;
     for (i = 0; i < REPLUGS; i++) {
         clear_flags();
+        REQUEST("replug");
         if (usbtest_wait(&enabled, 2000) != USB_SUCCESS) {
             NOTE("enumeration %u did not finish", i);
             break;
         }
         ok++;
-        if (i + 1 < REPLUGS) {
-            REQUEST("replug");
-            usbtest_wait(&disconnected, 500);
-        }
     }
     NOTE("%u of %u re-plugs enumerated, last address %u", ok, REPLUGS,
          device ? usb_GetDeviceAddress(device) : 0);

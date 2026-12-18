@@ -3,6 +3,14 @@
  * Results go to the debug console, which run_usb_tests.py reads:
  *   TEST <id> PASS | TEST <id> FAIL <detail> | NOTE ... | REQ <word> | DONE <n>
  *   METRIC <id> <value> <unit>
+ *
+ * Hardware mode (-DUSBTEST_HW, Phase 7; see ../hw/README.md): the same lines
+ * are kept in RAM and written to the AppVar UTLOG and to the screen only at
+ * blocking points (a REQ, DONE, a full buffer), so that slow output does not
+ * change what the tests measure. A REQ shows a prompt and waits for [enter].
+ * Parameters come from the AppVar UTPARAM ("name=value" lines). A debug
+ * build also mirrors every line to the debug console, so run_usb_tests.py
+ * --hw-mode can drive a hardware build in CEmu and compare UTLOG with it.
  */
 #ifndef USBTEST_H
 #define USBTEST_H
@@ -15,21 +23,177 @@
 
 static unsigned usbtest_failures;
 
-#define PASS(id) dbg_printf("TEST %s PASS\n", id)
+#ifdef USBTEST_HW
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <fileioc.h>
+#include <ti/getcsc.h>
+#include <ti/info.h>
+#include <ti/screen.h>
+
+#define USBTEST_LOG_NAME "UTLOG"
+#define USBTEST_PARAM_NAME "UTPARAM"
+
+static char usbtest_line[256];
+static size_t usbtest_line_len;
+static char usbtest_log[4096];
+static size_t usbtest_log_len;
+static bool usbtest_log_started;
+
+/* Writes the buffered lines to UTLOG and to the screen. */
+static void usbtest_flush(void) {
+    uint8_t handle;
+    size_t i, start;
+    if (!usbtest_log_len) {
+        return;
+    }
+    handle = ti_Open(USBTEST_LOG_NAME, usbtest_log_started ? "a" : "w");
+    if (handle) {
+        ti_Write(usbtest_log, 1, usbtest_log_len, handle);
+        ti_Close(handle);
+    }
+    usbtest_log_started = true;
+    for (start = i = 0; i < usbtest_log_len; i++) {
+        if (usbtest_log[i] == '\n') {
+            usbtest_log[i] = '\0';
+            os_PutStrFull(usbtest_log + start);
+            os_NewLine();
+            start = i + 1;
+        }
+    }
+    usbtest_log_len = 0;
+}
+
+static void usbtest_printf(const char *format, ...);
+
+/* The first log line says what the run is on (no calculator ID). */
+static void usbtest_log_system(void) {
+    const system_info_t *info = os_GetSystemInfo();
+    usbtest_printf("NOTE hw os=%u.%u.%u.%04u boot=%u.%u.%u.%04u hwver=%u type=%u waitstates=%u\n",
+                   info->osMajorVersion, info->osMinorVersion, info->osRevisionVersion,
+                   info->osBuildVersion, info->bootMajorVersion, info->bootMinorVersion,
+                   info->bootRevisionVersion, info->bootBuildVersion, info->hardwareVersion,
+                   info->hardwareType, *(volatile uint8_t *)0xE00005);
+}
+
+/* printf into the current line; a complete line goes to the log buffer. */
+static void usbtest_printf(const char *format, ...) {
+    static bool system_logged;
+    va_list args;
+    int n;
+    if (!system_logged) {
+        system_logged = true;
+        usbtest_log_system();
+    }
+    va_start(args, format);
+    n = vsnprintf(usbtest_line + usbtest_line_len, sizeof(usbtest_line) - usbtest_line_len,
+                  format, args);
+    va_end(args);
+    if (n > 0) {
+        usbtest_line_len += (size_t)n;
+        if (usbtest_line_len > sizeof(usbtest_line) - 2) {
+            usbtest_line_len = sizeof(usbtest_line) - 2;
+            usbtest_line[usbtest_line_len++] = '\n';
+            usbtest_line[usbtest_line_len] = '\0';
+        }
+    }
+    if (!usbtest_line_len || usbtest_line[usbtest_line_len - 1] != '\n') {
+        return;
+    }
+    dbg_printf("%s", usbtest_line);  /* nothing in a release build */
+    if (usbtest_log_len + usbtest_line_len > sizeof(usbtest_log)) {
+        usbtest_flush();
+    }
+    memcpy(usbtest_log + usbtest_log_len, usbtest_line, usbtest_line_len);
+    usbtest_log_len += usbtest_line_len;
+    usbtest_line_len = 0;
+}
+
+/* Waits for [enter] (or [clear]) after showing what to do. With pump, it
+ * keeps calling usb_HandleEvents meanwhile, as the program does in CEmu while
+ * the runner carries out a request: a person's unplug and plug are then
+ * seen one at a time (see B19 for what happens when they are not). */
+static void usbtest_wait_key_pump(const char *prompt, bool pump) {
+    uint8_t key;
+    usbtest_flush();
+    os_PutStrFull(prompt);
+    os_NewLine();
+    while (os_GetCSC()) {
+    }
+    /* Debug builds: run_usb_tests.py --hw-mode presses [enter], again every
+     * 300 ms until KEYOK, as a person would when a press goes unseen (a
+     * press is missed while usb_HandleEvents is in an enumeration delay). */
+    dbg_printf("WAITKEY\n");
+    do {
+        if (pump) {
+            usb_HandleEvents();
+        }
+        key = os_GetCSC();
+    } while (key != sk_Enter && key != sk_Clear);
+    dbg_printf("KEYOK\n");  /* debug builds: the runner stops pressing */
+}
+
+static void usbtest_wait_key(const char *prompt) {
+    usbtest_wait_key_pump(prompt, false);
+}
+
+/* Only plug, unplug and replug need a person (or a switchable hub) and wait
+ * for [enter]. Other requests (hub, fault, sync-halted) are for a peer that
+ * acts by itself, mid-run, while the library keeps handling events, so
+ * waiting there would change what the test does: they are only logged. */
+static void usbtest_request_pump(const char *line, bool pump) {
+    bool manual = !strncmp(line, "plug", 4) || !strncmp(line, "unplug", 6) ||
+                  !strncmp(line, "replug", 6);
+    usbtest_printf("REQ %s\n", line);
+    if (manual) {
+        usbtest_wait_key_pump("[enter] when done", pump);
+    }
+}
+
+static void usbtest_request(const char *line) {
+    usbtest_request_pump(line, true);
+}
+
+static void usbtest_done(void) {
+    usbtest_printf("DONE %u\n", usbtest_failures);
+    usbtest_wait_key(usbtest_failures ? "FAILURES - log in UTLOG" : "all passed - log in UTLOG");
+}
+
+#define USBTEST_PRINTF usbtest_printf
+#define REQUEST(word) usbtest_request(word)
+#define REQUEST_ARG(word, fmt, arg) do { \
+        char usbtest_req[64]; \
+        snprintf(usbtest_req, sizeof(usbtest_req), "%s " fmt, word, arg); \
+        usbtest_request(usbtest_req); \
+    } while (0)
+/* A request carried out while the program is busy: no usb_HandleEvents
+ * until the program goes on. */
+#define REQUEST_BUSY(word) usbtest_request_pump(word, false)
+#define DONE() usbtest_done()
+#else
+#define USBTEST_PRINTF dbg_printf
+#define REQUEST(word) dbg_printf("REQ %s\n", word)
+#define REQUEST_ARG(word, fmt, arg) dbg_printf("REQ %s " fmt "\n", word, arg)
+#define REQUEST_BUSY(word) REQUEST(word)
+#define DONE() dbg_printf("DONE %u\n", usbtest_failures)
+#endif
+
+#define PASS(id) USBTEST_PRINTF("TEST %s PASS\n", id)
 #define FAIL(id, ...) do { \
         usbtest_failures++; \
-        dbg_printf("TEST %s FAIL ", id); \
-        dbg_printf(__VA_ARGS__); \
-        dbg_printf("\n"); \
+        USBTEST_PRINTF("TEST %s FAIL ", id); \
+        USBTEST_PRINTF(__VA_ARGS__); \
+        USBTEST_PRINTF("\n"); \
     } while (0)
 /* CHECK(id, condition, failure-format, ...) */
 #define CHECK(id, cond, ...) do { \
         if (cond) PASS(id); else FAIL(id, __VA_ARGS__); \
     } while (0)
-#define NOTE(...) do { dbg_printf("NOTE "); dbg_printf(__VA_ARGS__); dbg_printf("\n"); } while (0)
-#define REQUEST(word) dbg_printf("REQ %s\n", word)
-#define REQUEST_ARG(word, fmt, arg) dbg_printf("REQ %s " fmt "\n", word, arg)
-#define DONE() dbg_printf("DONE %u\n", usbtest_failures)
+#define NOTE(...) do { \
+        USBTEST_PRINTF("NOTE "); USBTEST_PRINTF(__VA_ARGS__); USBTEST_PRINTF("\n"); \
+    } while (0)
 
 /* Milliseconds elapsed since `start`, from the usbdrvce cycle counter (48 MHz). */
 static inline uint32_t usbtest_ms_since(uint32_t start) {
@@ -83,11 +247,11 @@ static void usbtest_stopwatch_start(void) {
 
 /* Fixed work: the baseline holds the value exactly (runs are deterministic). */
 #define METRIC(id, value, unit) \
-    dbg_printf("METRIC %s %lu %s\n", id, (unsigned long)(value), unit)
+    USBTEST_PRINTF("METRIC %s %lu %s\n", id, (unsigned long)(value), unit)
 /* Windows that wait for time to pass land at a phase of the counter that
  * shifts with unrelated code: tolerance is a fraction, as text ("0.03"). */
 #define METRIC_TOL(id, value, unit, tol) \
-    dbg_printf("METRIC %s %lu %s tol=" tol "\n", id, (unsigned long)(value), unit)
+    USBTEST_PRINTF("METRIC %s %lu %s tol=" tol "\n", id, (unsigned long)(value), unit)
 /* TIME_BEGIN(t); ...code...; TIME_END(t, "id") prints the CPU cycles taken. */
 #define TIME_BEGIN(t) uint32_t t##_start = usbtest_now()
 #define TIME_END(t, id) METRIC(id, usbtest_now() - t##_start - usbtest_read_cost, "cycles")
@@ -108,6 +272,44 @@ struct usbtest_handshake {
  * x.window_cycles. Needs usbtest_stopwatch_start(). */
 static uint32_t usbtest_sync_start;
 
+#ifdef USBTEST_HW
+/* No runner to count halted cycles: only the window's length is recorded. */
+static void usbtest_sync(const char *label) {
+    USBTEST_PRINTF("NOTE sync %s %lu\n", label, (unsigned long)(usbtest_now() - usbtest_sync_start));
+    usbtest_sync_start = usbtest_now();
+}
+
+/* CEmu's pc-profile only. */
+static void usbtest_profile(bool on, const char *label) {
+    (void)on; (void)label;
+}
+
+/* The value of name in the AppVar UTPARAM ("name=value" lines), else fallback.
+ * The value used is logged, so a run records its parameters. */
+static unsigned usbtest_param(const char *name, unsigned fallback) {
+    static char text[256];
+    static bool loaded;
+    unsigned value = fallback;
+    size_t length = strlen(name);
+    const char *p;
+    if (!loaded) {
+        uint8_t handle = ti_Open(USBTEST_PARAM_NAME, "r");
+        if (handle) {
+            ti_Read(text, 1, sizeof(text) - 1, handle);
+            ti_Close(handle);
+        }
+        loaded = true;
+    }
+    for (p = text; *p; p = strchr(p, '\n') ? strchr(p, '\n') + 1 : p + strlen(p)) {
+        if (!strncmp(p, name, length) && p[length] == '=') {
+            value = (unsigned)strtoul(p + length + 1, NULL, 0);
+            break;
+        }
+    }
+    USBTEST_PRINTF("NOTE param %s=%u\n", name, value);
+    return value;
+}
+#else
 static void usbtest_sync(const char *label) {
     static struct usbtest_handshake hs;
     /* The runner reads its counters only between run slices, after this
@@ -145,6 +347,7 @@ static unsigned usbtest_param(const char *name, unsigned fallback) {
     }
     return hs.value;
 }
+#endif
 
 /* Busy-wait n CPU cycles on the stopwatch (for the timing self-check). */
 static inline void usbtest_spin_cycles(uint32_t n) {

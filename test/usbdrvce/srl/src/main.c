@@ -94,8 +94,10 @@ static void host_role(void) {
           (unsigned)sizeof(out));
 
     /* Unplug: keep pumping events even if usb_HandleEvents reports an error,
-     * so S2 (the error) and S1 (srl_Read's result) show up separately. */
-    REQUEST("unplug");
+     * so S2 (the error) and S1 (srl_Read's result) show up separately.
+     * REQUEST_BUSY: in the hardware mode the prompt must not handle the
+     * unplug, or this loop would not see the error. */
+    REQUEST_BUSY("unplug");
     {
         usb_error_t first_error = USB_SUCCESS;
         uint32_t start = usb_GetCycleCounter();

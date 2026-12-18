@@ -115,3 +115,9 @@ Every exchange with the peer is synchronous. The runner waits for each
 console line with the headless `mark` command, and it fixes CEmu's random
 seed (`--seed`, default 1). Repeated runs therefore give identical results. To
 replay a failure, run the same scenario with the same seed.
+
+## Real hardware
+
+See `hw/README.md`: the same programs, built with `-DUSBTEST_HW`, log to an
+AppVar on a calculator. `run_usb_tests.py --hw-mode` checks that build in
+CEmu.

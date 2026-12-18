@@ -11,7 +11,7 @@ ARCHIVED = NO
 # branch that changes a prototype is tested with it.
 LIBHEADERS = -I../../../src/usbdrvce -I../../../src/srldrvce -I../../../src/msddrvce
 
-CFLAGS = -Wall -Wextra -Oz -I../common $(LIBHEADERS)
+CFLAGS = -Wall -Wextra -Oz -I../common $(LIBHEADERS) $(USBTEST_FLAGS)
 CXXFLAGS = -Wall -Wextra -Oz -I../common $(LIBHEADERS)
 
 # ----------------------------

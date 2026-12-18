@@ -1,0 +1,93 @@
+/*
+ * T-replug: a device unplugged and plugged in again while the application is
+ * busy, so that usb_HandleEvents sees the disconnect and the new connect only
+ * afterwards, together. Found with the hardware-mode harness, where the
+ * program waits at a prompt during a replug.
+ *   replug.busy_enabled  the device was enabled before the replug
+ *   replug.busy_disabled the device was disabled (usb_DisableDevice) first
+ * Expected each time: DISCONNECTED for the old device, then CONNECTED and
+ * ENABLED for the new one (the handler resets it on CONNECTED).
+ */
+#include "usbtest.h"
+
+#include <string.h>
+
+static usb_device_t device;
+static volatile bool enabled, disabled;
+static char order[16];
+static uint8_t order_len;
+static uint8_t portsc[16]; /* PORTSC bits 0-3 (CCS CSC PE PEC) at each event */
+
+#define PORTSC (*(volatile uint8_t *)0xE20030)
+
+static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
+    (void)data;
+    char c = 0;
+    switch (event) {
+        case USB_DEVICE_CONNECTED_EVENT:
+            c = 'C';
+            device = event_data;
+            usb_ResetDevice(device);
+            break;
+        case USB_DEVICE_ENABLED_EVENT:
+            c = 'E';
+            enabled = true;
+            device = event_data;
+            break;
+        case USB_DEVICE_DISABLED_EVENT:
+            c = 'D';
+            disabled = true;
+            break;
+        case USB_DEVICE_DISCONNECTED_EVENT:
+            c = 'X';
+            device = NULL;
+            break;
+        default:
+            break;
+    }
+    if (c && order_len < sizeof(order) - 1) {
+        portsc[order_len] = PORTSC & 0x0F;
+        order[order_len++] = c;
+        order[order_len] = '\0';
+    }
+    return USB_SUCCESS;
+}
+
+static void busy_replug(const char *id) {
+    order_len = 0;
+    order[0] = '\0';
+    enabled = false;
+    REQUEST_BUSY("replug");
+    usbtest_spin_cycles(300 * 48000UL); /* busy: no usb_HandleEvents */
+    usbtest_wait(&enabled, 2000);
+    NOTE("%s: events %s", id, order);
+    for (uint8_t i = 0; i < order_len; i++) {
+        NOTE("%s: %c with PORTSC %c%c%c%c (CCS CSC PE PEC)", id, order[i],
+             portsc[i] & 1 ? '1' : '0', portsc[i] & 2 ? '1' : '0', portsc[i] & 4 ? '1' : '0',
+             portsc[i] & 8 ? '1' : '0');
+    }
+    CHECK(id, enabled && device && strchr(order, 'X') && strchr(order, 'C'),
+          "events \"%s\" (X disconnected, C connected, E enabled)", order);
+}
+
+int main(void) {
+    NOTE("start");
+    usbtest_stopwatch_start();
+    usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    REQUEST("plug");
+    usbtest_wait(&enabled, 3000);
+    CHECK("replug.enabled", enabled && device, "no ENABLED event");
+
+    busy_replug("replug.busy_enabled");
+
+    if (device) {
+        disabled = false;
+        usb_DisableDevice(device);
+        usbtest_wait(&disabled, 500);
+    }
+    busy_replug("replug.busy_disabled");
+
+    usb_Cleanup();
+    DONE();
+    return 0;
+}

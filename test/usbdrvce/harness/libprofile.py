@@ -65,6 +65,8 @@ def locate(h, pc: int, obj: str = OBJECT) -> str:
     in usbdrvce. The library runs relocated in RAM, so its base is unknown
     after a hang: this looks for the bytes around pc in the object's .text,
     trying windows that avoid relocated addresses."""
+    if pc < 0xD00000:  # flash (OS, boot): LibLoad puts the library in RAM
+        return ""
     try:
         text = text_bytes(obj)
         ram = _peek(h, max(pc - 16, 0), 48)

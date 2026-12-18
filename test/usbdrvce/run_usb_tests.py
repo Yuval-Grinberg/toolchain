@@ -110,13 +110,15 @@ class Context:
             self.server.close()
 
 
-def build(program_dir: str, env: Dict[str, str]) -> str:
-    subprocess.run(["make", "-s", "debug"], cwd=program_dir, env=env, check=True,
-                   stdout=subprocess.DEVNULL)
-    bins = [f for f in os.listdir(os.path.join(program_dir, "bin")) if f.endswith(".8xp")]
-    if len(bins) != 1:
-        raise RuntimeError(f"expected one .8xp in {program_dir}/bin, got {bins}")
-    return os.path.join(program_dir, "bin", bins[0])
+# --hw-mode: the hardware build of usbtest.h (UTLOG, UTPARAM, key prompts),
+# in its own directories, as a debug build so the runner still reads the lines.
+HW_MAKE_ARGS = ["USBTEST_FLAGS=-DUSBTEST_HW", "OBJDIR=obj-hw", "BINDIR=bin-hw"]
+
+
+def build(program_dir: str, env: Dict[str, str], hw: bool = False) -> str:
+    subprocess.run(["make", "-s", "debug"] + (HW_MAKE_ARGS if hw else []), cwd=program_dir,
+                   env=env, check=True, stdout=subprocess.DEVNULL)
+    return _existing(program_dir, hw)
 
 
 def make_base_state(args, workdir: str) -> str:
@@ -134,7 +136,10 @@ def _collect(sc, ctx, h: Headless, args, seen: Dict[str, Result], consumed: int)
     """Run one launch of the program until DONE or the timeout. Sets ctx.done."""
     ctx.done = None
     emulated = 0
-    while emulated < sc.timeout_ms and ctx.done is None:
+    # --hw-mode: each prompt costs a screen update and a key press.
+    timeout_ms = sc.timeout_ms * (3 if args.hw_mode else 1)
+    waitkey_at = pending = None
+    while emulated < timeout_ms and ctx.done is None:
         h.run(sc.slice_ms)
         emulated += sc.slice_ms
         lines = h.debug_lines()
@@ -151,11 +156,82 @@ def _collect(sc, ctx, h: Headless, args, seen: Dict[str, Result], consumed: int)
                                                mm.group(3), float(mm.group(4) or 0)))
             elif line.startswith("REQ "):
                 word, _, rest = line[4:].partition(" ")
-                sc.on_request(ctx, word, rest)
+                if args.hw_mode and word in MANUAL_REQUESTS:
+                    pending = (word, rest)  # a person reads the prompt first
+                else:
+                    sc.on_request(ctx, word, rest)
             elif line.startswith("DONE"):
                 ctx.done = line
+            elif line == "WAITKEY":  # --hw-mode: the program waits for [enter]
+                if pending:
+                    sc.on_request(ctx, *pending)
+                    pending = None
+                h.cmd("key enter 100")
+                waitkey_at = emulated
+            elif line == "KEYOK":
+                waitkey_at = None
         consumed = len(lines)
+        if waitkey_at is not None and emulated - waitkey_at >= 300:
+            h.cmd("key enter 100")  # not seen yet: press again
+            waitkey_at = emulated
     return consumed
+
+
+# Requests that wait for [enter] in the hardware mode (see usbtest_request).
+# With --hw-mode they are carried out at the prompt, as a person would.
+MANUAL_REQUESTS = ("plug", "unplug", "replug")
+
+PROTOCOL_PREFIXES = ("TEST ", "NOTE ", "METRIC ", "REQ ", "DONE")
+
+
+def _check_utlog(sc, h: Headless, workdir: str, console: List[str]) -> Result:
+    """--hw-mode: UTLOG must hold exactly the protocol lines of the console."""
+    import tifile
+    # The program waits for [enter] after DONE; let it see the key and exit.
+    for _ in range(20):
+        if h.debug_lines()[-1:] == ["WAITKEY"]:
+            break
+        h.run(50)
+    h.cmd("key enter 100")
+    h.run(500)
+    path = os.path.join(workdir, f"{sc.name}-UTLOG.8xv")
+    reply = h.cmd(f"receive-file UTLOG {path}", check=False)
+    if not reply.startswith("OK"):
+        return Result(sc.name, "<hw>.utlog_matches_console", "FAIL", reply)
+    _, text = tifile.read_appvar(open(path, "rb").read())
+    logged = text.decode("ascii", "replace").splitlines()
+    expected = [line for line in console if line.startswith(PROTOCOL_PREFIXES)]
+    if logged == expected:
+        return Result(sc.name, "<hw>.utlog_matches_console", "PASS", f"{len(logged)} lines")
+    diff = next((i for i, (a, b) in enumerate(zip(logged, expected)) if a != b),
+                min(len(logged), len(expected)))
+    return Result(sc.name, "<hw>.utlog_matches_console", "FAIL",
+                  f"{len(logged)} logged vs {len(expected)} on the console; first difference "
+                  f"at line {diff}: {logged[diff:diff + 1]} vs {expected[diff:diff + 1]}")
+
+
+def apply_expectations(sc, seen: Dict[str, Result], results: List[Result],
+                       xfail: Dict[str, str]) -> List[Result]:
+    """Turn reported tests into outcomes: expected tests that never reported
+    are MISSING, and tests listed in xfail become XFAIL (or XPASS). Shared with
+    hw/run_hw_tests.py, which passes xfail merged with the scenario's hw_xfail."""
+    if "<scenario>" in xfail:
+        for r in results:
+            if r.test == "<scenario>" and r.outcome == "TIMEOUT":
+                r.outcome, r.detail = "XFAIL", f"[{xfail['<scenario>']}] {r.detail}"
+    for test in sc.expected:
+        if test not in seen:
+            if test in xfail:
+                results.append(Result(sc.name, test, "XFAIL", f"[{xfail[test]}] not reached"))
+            else:
+                results.append(Result(sc.name, test, "MISSING", "test never reported"))
+    for r in seen.values():
+        reason = xfail.get(r.test)
+        if reason:
+            r.outcome = "XFAIL" if r.outcome == "FAIL" else "XPASS"
+            r.detail = f"[{reason}] {r.detail}".strip()
+        results.append(r)
+    return results
 
 
 def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=None) -> List[Result]:
@@ -183,7 +259,15 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
                 sc.between_runs(ctx, run)
             ctx.params["run"] = run
             done = None
+            if args.hw_mode:
+                import tifile
+                path = os.path.join(workdir, f"{sc.name}-UTPARAM.8xv")
+                with open(path, "wb") as f:
+                    f.write(tifile.params_appvar(ctx.params))
+                h.send(path)
+                h.run(200)
             consumed = len(h.debug_lines())
+            run_start = consumed
             launch(h, name)
             if sc.plug_at_start:
                 h.run(sc.plug_delay_ms)
@@ -192,6 +276,12 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
             done = ctx.done
             if done is None:
                 break
+            if args.hw_mode:
+                r = _check_utlog(sc, h, workdir, h.debug_lines()[run_start:])
+                if sc.runs > 1:
+                    r.test += f".run{run}"
+                results.append(r)
+                consumed = len(h.debug_lines())
         if done is None:
             shot = os.path.join(workdir, f"{sc.name}-timeout.bmp")
             h.cmd(f"screenshot {shot}", check=False)
@@ -202,7 +292,8 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
             if where:
                 regs += f" (pc in usbdrvce: {where})"
             results.append(Result(sc.name, "<scenario>", "TIMEOUT",
-                                  f"no DONE after {sc.timeout_ms} ms; {regs}; screenshot {shot}"))
+                                  f"no DONE after {sc.timeout_ms * (3 if args.hw_mode else 1)} ms; "
+                                  f"{regs}; screenshot {shot}"))
         if ctx.server and ctx.server.errors:
             results.append(Result(sc.name, "<peer>", "ERROR", ctx.server.errors[0]))
         if sc.post_check:
@@ -223,22 +314,7 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
                 f.write("\n".join(ctx.server.trace))
         ctx.close()
         h.close()
-    if "<scenario>" in sc.xfail:
-        for r in results:
-            if r.test == "<scenario>" and r.outcome == "TIMEOUT":
-                r.outcome, r.detail = "XFAIL", f"[{sc.xfail['<scenario>']}] {r.detail}"
-    for test in sc.expected:
-        if test not in seen:
-            if test in sc.xfail:
-                results.append(Result(sc.name, test, "XFAIL", f"[{sc.xfail[test]}] not reached"))
-            else:
-                results.append(Result(sc.name, test, "MISSING", "test never reported"))
-    for r in seen.values():
-        reason = sc.xfail.get(r.test)
-        if reason:
-            r.outcome = "XFAIL" if r.outcome == "FAIL" else "XPASS"
-            r.detail = f"[{reason}] {r.detail}".strip()
-        results.append(r)
+    results = apply_expectations(sc, seen, results, sc.xfail)
     if metrics_out is not None:
         metrics_out.extend(ctx.metrics)
     if args.verbose:
@@ -293,6 +369,9 @@ def main() -> int:
     ap.add_argument("--junit", default=None)
     ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
                     help="override a test parameter (REQ param) in every scenario")
+    ap.add_argument("--hw-mode", action="store_true",
+                    help="run the hardware build (bin-hw, -DUSBTEST_HW) in CEmu and check "
+                         "that UTLOG matches the console (Phase 7 harness check)")
     ap.add_argument("--perf", action="store_true",
                     help="fail on metrics worse than the baseline beyond its tolerance")
     ap.add_argument("--baseline", default=os.path.join(HERE, "perf-baseline.json"))
@@ -311,8 +390,8 @@ def main() -> int:
     for sc in selected:
         pdir = os.path.join(HERE, sc.program)
         if sc.program not in programs:
-            programs[sc.program] = (build(pdir, os.environ.copy()) if args.build
-                                    else _existing(pdir))
+            programs[sc.program] = (build(pdir, os.environ.copy(), args.hw_mode) if args.build
+                                    else _existing(pdir, args.hw_mode))
     state = make_base_state(args, workdir)
 
     results: List[Result] = []
@@ -347,8 +426,8 @@ def main() -> int:
     return 1 if bad else 0
 
 
-def _existing(pdir: str) -> str:
-    bindir = os.path.join(pdir, "bin")
+def _existing(pdir: str, hw: bool = False) -> str:
+    bindir = os.path.join(pdir, "bin-hw" if hw else "bin")
     bins = [f for f in os.listdir(bindir) if f.endswith(".8xp")] if os.path.isdir(bindir) else []
     if len(bins) != 1:
         raise SystemExit(f"{pdir}: not built (use --build)")
