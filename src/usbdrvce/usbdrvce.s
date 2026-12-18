@@ -1063,6 +1063,17 @@ usb_ResetDevice:
 	ld	a, 12 ; WARNING: This assumes flash wait states port is 3, to get at least 10ms per spec... jk 100ms for non-conforming devices!
 	jp	ti.DelayTenTimesAms
 usb_ResetDevice.hub:
+	; A reset returns the device to the default state, as on the root port
+	; (where the port-enable interrupt does this): tear down its endpoints and
+	; address and report DISABLED now, so re-enabling starts at address 0 (B16).
+	push	ix
+	push	de
+	pop	ix
+	dec	ixl
+	call	_DeviceDisabled
+	pop	ix
+	jp	nz, usb_Transfer.return
+	ld	de, (ix+6)
 	call	_Alloc32Align32
 	jp	nz, _Error.NO_MEMORY
 	ld	iy, usb_ResetDevice.resetListInd-reset.next
