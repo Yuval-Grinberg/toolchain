@@ -1024,9 +1024,12 @@ void usb_SetEndpointFlags(usb_endpoint_t endpoint, usb_endpoint_flags_t flags);
 /**
  * Gets the flags for an endpoint.
  * @param endpoint The endpoint to get the flags of.
- * @return The \c usb_endpoint_flags_t last set with \c usb_SetEndpointFlags.
+ * @return The \c usb_endpoint_flags_t values last set with
+ *         \c usb_SetEndpointFlags, or 0 for a NULL endpoint. The type is
+ *         \c uint8_t because the library returns the flags in one byte;
+ *         compare it with the \c usb_endpoint_flags_t constants.
  */
-usb_endpoint_flags_t usb_GetEndpointFlags(usb_endpoint_t endpoint);
+uint8_t usb_GetEndpointFlags(usb_endpoint_t endpoint);
 
 /**
  * Returns the current role the usb hardware is operating in.

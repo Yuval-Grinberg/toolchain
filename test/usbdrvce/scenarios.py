@@ -560,8 +560,6 @@ ALL: List[Scenario] = [
         post_check=_bulk_post_check,
         xfail={
             "<scenario>": "B10 (retry after a transaction error hangs)",
-            "bulk.ep_flags_default": "B12",
-            "bulk.flags_roundtrip": "B12",
             "bulk.host_clear_halt_idle": "B17",
             "bulk.echo_after_halt_clear": "B17",
             "bulk.host_halt_pending_refused": "B17",
