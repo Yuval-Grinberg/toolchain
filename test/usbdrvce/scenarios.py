@@ -767,8 +767,6 @@ ALL: List[Scenario] = [
                   "hub.seven_ports", "hub.eight_ports", "hub.fifteen_ports"],
         post_check=_hub_post_check,
         xfail={
-            "hub.bounce_not_lost": "B4",
-            "hub.swap_not_lost": "B4",
             "hub.eight_ports": "D27: documented only (decision 2026-12-18)",
             "hub.fifteen_ports": "D27: documented only (decision 2026-12-18)",
         },

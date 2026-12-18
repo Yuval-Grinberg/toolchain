@@ -4431,7 +4431,6 @@ _HubHandler.old.shift:
 	cpl
 	and	a, (iy + hub.bitmap)
 	ld	(iy + hub.bitmap), a
-	; TODO: clear change before getting status
 assert (hub.setup.bmRequestType+1 == hub.setup.bRequest)
 assert (hub.setup.bmRequestType+2 == hub.setup.wValue+0)
 	ld	hl, (DEVICE_TO_HOST | CLASS_REQUEST | RECIPIENT_OTHER) << 0 | GET_STATUS_REQUEST << 8 | 0 << 16
@@ -4447,10 +4446,10 @@ assert (hub.setup.bmRequestType+2 == hub.setup.wValue+0)
 _HubHandler.old.changed:
 	srl	(iy + hub.change+0)
 	jr	nc, _HubHandler.old.16
-	bit	0, (iy + hub.status+0)
-	jr	nz, _HubHandler.old.reconnected
-	call	_HubHandler.control
-	call	_HubHandler.0
+	; The port's device left (and perhaps another came). Leave
+	; C_PORT_CONNECTION set: once the device is gone, the hub reports the port
+	; again and the new-device path below reads its status after clearing the
+	; change, so a change in between is not lost (B4, USB 2.0 11.24.2.7).
 _HubHandler.old.reconnected:
 	push	bc
 	push	ix
@@ -4547,7 +4546,7 @@ _HubHandler.old.enter:
 _HubHandler.new.loop:
 	inc	(iy + hub.setup.wIndex+0)
 	srl	(iy + hub.bitmap)
-	jr	nc, _HubHandler.new.skip
+	jp	nc, _HubHandler.new.skip
 assert (hub.setup.bmRequestType+1 == hub.setup.bRequest)
 assert (hub.setup.bmRequestType+2 == hub.setup.wValue+0)
 	ld	hl, (DEVICE_TO_HOST | CLASS_REQUEST | RECIPIENT_OTHER) << 0 | GET_STATUS_REQUEST << 8 | 0 << 16
@@ -4564,6 +4563,21 @@ assert (hub.setup.bmRequestType+2 == hub.setup.wValue+0)
 	jr	nc, _HubHandler.new.unchanged
 	call	_HubHandler.control
 	call	_HubHandler.0
+	; Decide from the status read after clearing C_PORT_CONNECTION: the
+	; device may have left between the first read and the clear, whose
+	; change the clear then erased (B4). A change after this read stays set,
+	; and the hub reports the port again.
+assert (hub.setup.bmRequestType+1 == hub.setup.bRequest)
+assert (hub.setup.bmRequestType+2 == hub.setup.wValue+0)
+	ld	hl, (DEVICE_TO_HOST | CLASS_REQUEST | RECIPIENT_OTHER) << 0 | GET_STATUS_REQUEST << 8 | 0 << 16
+	ld	(iy + hub.setup.bmRequestType), hl
+	ld	(iy + hub.setup.wLength+0), hub.status_size+hub.change_size
+	call	_HubHandler.control
+	call	_HubHandler.status
+	ld	hl, (HOST_TO_DEVICE | CLASS_REQUEST | RECIPIENT_OTHER) << 0 | CLEAR_FEATURE_REQUEST << 8 | 16 << 16
+	ld	(iy + hub.setup.bmRequestType), hl
+	ld	(iy + hub.setup.wLength+0), a
+	srl	(iy + hub.change+0)	; a new C_PORT_CONNECTION stays for the next report
 	bit	0, (iy + hub.status+0)
 	jr	z, _HubHandler.new.changed
 	ex	de, hl
@@ -4593,7 +4607,7 @@ _HubHandler.new.unchanged:
 	jr	nz, _HubHandler.new.changed
 	inc	d
 _HubHandler.new.skip:
-	jr	nz, _HubHandler.new.loop
+	jp	nz, _HubHandler.new.loop
 	ld	hl, (iy + hub.endpoint)
 	jp	_HubHandler.change
 _HubHandler.control:
