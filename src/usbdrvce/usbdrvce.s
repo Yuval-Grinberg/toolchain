@@ -1588,11 +1588,11 @@ usb_ClearEndpointHalt.enter:
 	ld	iy, (ix+6)
 	bit_mask	BULK_TRANSFER & INTERRUPT_TRANSFER, (iy + (endpoint.transferInfo - endpoint))
 	jp	z, _Error.INVALID_PARAM
-	call	usb_GetEndpointAddress.enter
+	call	usb_GetEndpointAddress.enter ; leaves iy = endpoint-1
 	ld	hl, currentRole
 	bit	ti.bUsbRole-16, (hl)
 	jr	nz, usb_ClearEndpointHalt.device
-	ld	hl, (iy + (endpoint.first - endpoint))
+	ld	hl, (iy + (endpoint.first - endpoint)+1)
 	bit_mask	transfer.next.dummy, (hl)
 	jp	z, _Error.NOT_SUPPORTED
 	call	_Alloc32Align32
@@ -1637,8 +1637,12 @@ usb_ClearEndpointHalt.set:
 	and	a, ~ ti.bmUsbEpReset >> 8
 	ld	(hl), a
 	ld	bc, USB_TRANSFER_CANCELLED | USB_TRANSFER_STALLED
-	lea	ix, iy+0
+	; ix is the frame _Error.check set up, which usb_Transfer.return restores
+	; the stack from: keep it.
+	push	ix
+	lea	ix, iy+1
 	call	_FlushEndpoint
+	pop	ix
 	ret	c
 	pop	bc
 	pop	ix
