@@ -333,9 +333,13 @@ def data_in_request(bm: int) -> bool:
 
 class LoopbackDevice(Device):
     """Vendor device with a bulk OUT endpoint whose data the bulk IN echoes,
-    plus an optional interrupt IN endpoint."""
+    plus an optional interrupt IN endpoint.
 
-    def __init__(self, mps: int = 64, interrupt_interval: int = 0, isoc: bool = False, **kw):
+    With nothing to echo, the bulk IN sends a zero-length packet, or NAKs
+    when nak_when_empty is set (so an IN transfer stays pending)."""
+
+    def __init__(self, mps: int = 64, interrupt_interval: int = 0, isoc: bool = False,
+                 nak_when_empty: bool = False, **kw):
         eps = endpoint_descriptor(0x81, 2, mps) + endpoint_descriptor(0x02, 2, mps)
         count = 2
         if interrupt_interval:
@@ -347,6 +351,7 @@ class LoopbackDevice(Device):
         cfg = configuration_descriptor(1, interface_descriptor(0, endpoints=count) + eps)
         super().__init__(configs=[cfg], **kw)
         self.pending = bytearray()
+        self.nak_when_empty = nak_when_empty
         self.received: List[bytes] = []
         self.interrupt_polls = 0
         self.endpoints[(2, 0)] = self._bulk_out
@@ -360,6 +365,8 @@ class LoopbackDevice(Device):
         return TransferStatus.COMPLETED, None
 
     def _bulk_in(self, ev: Event):
+        if self.nak_when_empty and not self.pending:
+            return "nak", None
         data = bytes(self.pending[:ev.length])
         del self.pending[:len(data)]
         return TransferStatus.COMPLETED, data
