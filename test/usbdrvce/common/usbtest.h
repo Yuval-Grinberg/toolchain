@@ -71,11 +71,13 @@ static void usbtest_printf(const char *format, ...);
 /* The first log line says what the run is on (no calculator ID). */
 static void usbtest_log_system(void) {
     const system_info_t *info = os_GetSystemInfo();
-    usbtest_printf("NOTE hw os=%u.%u.%u.%04u boot=%u.%u.%u.%04u hwver=%u type=%u waitstates=%u\n",
+    /* No flash wait states: 0xE00005 (port 0x1005) reads 0 from a program on
+     * hardware (OS 5.8.1), though CEmu returns the real value. */
+    usbtest_printf("NOTE hw os=%u.%u.%u.%04u boot=%u.%u.%u.%04u hwver=%u type=%u\n",
                    info->osMajorVersion, info->osMinorVersion, info->osRevisionVersion,
                    info->osBuildVersion, info->bootMajorVersion, info->bootMinorVersion,
                    info->bootRevisionVersion, info->bootBuildVersion, info->hardwareVersion,
-                   info->hardwareType, *(volatile uint8_t *)0xE00005);
+                   info->hardwareType);
 }
 
 /* printf into the current line; a complete line goes to the log buffer. */

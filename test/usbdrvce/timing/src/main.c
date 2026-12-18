@@ -21,9 +21,11 @@ int main(void) {
     usbtest_stopwatch_start();
     NOTE("stopwatch read cost %lu cycles", (unsigned long)usbtest_read_cost);
     {
+        /* Exact in CEmu. On hardware a timer read varies by a cycle or so
+         * (first run, OS 5.8.1: 1 cycle), so allow a few. */
         uint32_t t0 = usbtest_now();
         value = usbtest_now() - t0 - usbtest_read_cost;
-        CHECK("timing.empty_window_is_zero", value == 0, "empty window %lu cycles", (unsigned long)value);
+        CHECK("timing.empty_window_is_zero", value + 4 <= 8, "empty window %ld cycles", (long)value);
     }
     {
         TIME_BEGIN(spin);
@@ -62,9 +64,31 @@ int main(void) {
         CHECK("timing.usb_counter_is_cpu_clock", skew > -1000 && skew < 1000,
               "over %lu stopwatch cycles usb_GetCycleCounter advanced %lu",
               (unsigned long)(t1 - t0), (unsigned long)(c1 - c0));
+        /* The first call after usb_Init handles what init left pending; on
+         * hardware it took 2426 cycles, against 178 in CEmu. Log the pending
+         * status, then time the first call and 16 later ones apart. */
+        NOTE("pending before first HandleEvents: sts %08lx otgisr %08lx isr %08lx "
+             "gisr %08lx %08lx %08lx %08lx",
+             *(volatile uint32_t *)0xE20014, *(volatile uint32_t *)0xE20084,
+             *(volatile uint32_t *)0xE200C0, *(volatile uint32_t *)0xE20140,
+             *(volatile uint32_t *)0xE20144, *(volatile uint32_t *)0xE20148,
+             *(volatile uint32_t *)0xE2014C);
         TIME_BEGIN(he);
         usb_HandleEvents();
-        TIME_END(he, "handle_events_idle");
+        TIME_END(he, "handle_events_first");
+        {
+            uint32_t min = UINT32_MAX, max = 0;
+            for (uint8_t i = 0; i < 16; i++) {
+                uint32_t t = usbtest_now();
+                usb_HandleEvents();
+                t = usbtest_now() - t - usbtest_read_cost;
+                min = t < min ? t : min;
+                max = t > max ? t : max;
+            }
+            METRIC("handle_events_idle", min, "cycles");
+            NOTE("handle_events_idle over 16 calls: min %lu max %lu", (unsigned long)min,
+                 (unsigned long)max);
+        }
     }
     {
         uint32_t t0 = usbtest_now();

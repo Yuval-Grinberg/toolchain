@@ -545,6 +545,12 @@
   "tolerance": 0.03,
   "better": "lower"
  },
+ "timing/handle_events_first": {
+  "value": 178.0,
+  "unit": "cycles",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
  "timing/handle_events_idle": {
   "value": 178.0,
   "unit": "cycles",
@@ -570,7 +576,7 @@
   "better": "lower"
  },
  "timing/spin_1ms": {
-  "value": 49166.0,
+  "value": 49157.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -582,7 +588,7 @@
   "better": "lower"
  },
  "timing/work": {
-  "value": 516349.0,
+  "value": 516313.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"

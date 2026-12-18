@@ -10,7 +10,8 @@ of the debug console, and reads parameters from the AppVar **UTPARAM**
 - A `REQ` (plug, unplug, ...) shows a prompt: do what it says, then press
   [enter].
 - The first line records the system: `NOTE hw os=... boot=... hwver=...
-  type=... waitstates=...`. The calculator ID is not logged.
+  type=...`. The calculator ID is not logged, nor the flash wait states:
+  their port reads 0 from a program on hardware.
 
 The calculator is not driven from this machine. You send the files with TI
 Connect CE or tilp, and start the programs from Cesium (OS 5.5 and later
