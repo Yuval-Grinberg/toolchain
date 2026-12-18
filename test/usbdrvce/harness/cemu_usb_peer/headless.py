@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import threading
 import time
 from typing import List, Optional
+
+
+MARK_RE = re.compile(r"^(.*)\[mark (\S+)\]$")
 
 
 class HeadlessError(RuntimeError):
@@ -34,11 +38,17 @@ class Headless:
             raise HeadlessError(f"headless did not start: {ready!r} {''.join(self.stderr)}")
 
     def _pump_stderr(self) -> None:
+        partial = ""
         for line in self.proc.stderr:
-            line = line.rstrip("\n")
-            if line.startswith("[mark ") and line.endswith("]"):
+            line = partial + line.rstrip("\n")
+            partial = ""
+            m = MARK_RE.match(line)
+            if m:
+                # The calculator may be in the middle of a line when the mark is
+                # written: keep that text and join it to what follows.
+                partial = m.group(1)
                 with self._seen_mark:
-                    self._last_mark = line[6:-1]
+                    self._last_mark = m.group(2)
                     self._seen_mark.notify_all()
                 continue
             self.stderr.append(line)

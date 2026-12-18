@@ -33,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "harness"))
 
 from cemu_usb_peer import BridgeServer, Headless  # noqa: E402
+from cemu_usb_peer.headless import HeadlessError  # noqa: E402
 import scenarios  # noqa: E402
 
 TEST_RE = re.compile(r"^TEST (\S+) (PASS|FAIL)\s*(.*)$")
@@ -141,6 +142,9 @@ def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Resul
         if sc.post_check:
             for r in sc.post_check(ctx, seen):
                 seen[r.test] = r
+    except HeadlessError as e:
+        regs = h.cmd("regs", check=False) if h.proc.poll() is None else f"exit {h.proc.returncode}"
+        results.append(Result(sc.name, "<scenario>", "ERROR", f"emulator: {e}; {regs}"))
     finally:
         if args.trace and ctx.server:
             path = os.path.join(workdir, f"{sc.name}.trace")
