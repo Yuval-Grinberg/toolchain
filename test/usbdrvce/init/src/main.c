@@ -1,15 +1,24 @@
 /* T-init: library lifecycle with nothing plugged in. Audit items D17, D28. */
 #include "usbtest.h"
+#include <stdio.h>
 
 static unsigned events_seen;
 static unsigned role_events;
 static usb_role_t last_role;
 static bool in_init;
 static unsigned role_events_in_init;
+/* Events of the first usb_HandleEvents after usb_Init. On hardware (OS
+ * 5.8.1) that call found the device Idle and Wakeup interrupts pending and
+ * took 2381 cycles; CEmu has neither (178 cycles). */
+static bool first_pump;
+static uint8_t first_pump_events[8], first_pump_len;
 
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
     (void)data;
     events_seen++;
+    if (first_pump && first_pump_len < sizeof(first_pump_events)) {
+        first_pump_events[first_pump_len++] = (uint8_t)event;
+    }
     if (event == USB_ROLE_CHANGED_EVENT) {
         role_events++;
         last_role = *(usb_role_t *)event_data;
@@ -53,7 +62,20 @@ int main(void) {
         CHECK("init.counter_rate", diff >= 700 && diff <= 1000, "4 ms advanced counter by %u", diff);
     }
 
+    NOTE("before first HandleEvents: PHY TMSR %02x, device group 2 ISR %04x IMR %04x",
+         *(volatile uint8_t *)0xE20114, *(volatile uint16_t *)0xE2014C,
+         *(volatile uint16_t *)0xE2013C);
+    first_pump = true;
     CHECK("init.handle_events_idle", usb_HandleEvents() == USB_SUCCESS, "HandleEvents failed");
+    first_pump = false;
+    {
+        char list[8 * 4 + 1] = "none";
+        for (uint8_t i = 0; i < first_pump_len; i++) {
+            sprintf(list + i * 3, "%02X ", first_pump_events[i]);
+        }
+        NOTE("events of the first HandleEvents: %s; PHY TMSR after %02x", list,
+             *(volatile uint8_t *)0xE20114);
+    }
 
     /* After cleanup every API reports USB_ERROR_SYSTEM (usbInited != 1). */
     usb_Cleanup();
