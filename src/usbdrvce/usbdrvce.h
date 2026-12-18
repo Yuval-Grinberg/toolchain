@@ -1001,7 +1001,7 @@ int8_t usb_GetEndpointTransferType(usb_endpoint_t endpoint);
 /**
  * Gets the maximum packet size of an endpoint.
  * @param endpoint The endpoint to get the maximum packet size of.
- * @return The \c wMaxPacketSize of an \p endpoint.
+ * @return The \c wMaxPacketSize of an \p endpoint, or 0 for a NULL endpoint.
  */
 size_t usb_GetEndpointMaxPacketSize(usb_endpoint_t endpoint);
 

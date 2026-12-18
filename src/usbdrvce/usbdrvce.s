@@ -1784,6 +1784,7 @@ usb_GetEndpointMaxPacketSize:
 	ex	(sp), iy
 	push	de
 	xor	a, a
+	sbc	hl, hl	; 0 for a NULL endpoint (D22)
 	cp	a, iyl
 	ret	z
 	ld	de, (iy + (endpoint.maxPktLen - endpoint))

@@ -724,7 +724,6 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         params={"halt": 0},
         xfail={
-            "dev.max_packet_size_null_is_zero": "D22",
             "host.get_interface": "D23",
             "host.set_interface_alt0": "D23",
         },
