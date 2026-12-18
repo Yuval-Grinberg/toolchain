@@ -196,7 +196,15 @@ typedef enum usb_device_flags {
   USB_IS_DISABLED = 1 << 0, /**< Device is disabled.                          */
   USB_IS_ENABLED  = 1 << 1, /**< Device is enabled.                           */
   USB_IS_DEVICE   = 1 << 2, /**< Device is not a hub.                         */
-  USB_IS_HUB      = 1 << 3, /**< Device is a hub.                             */
+  USB_IS_HUB      = 1 << 3, /**< Device is a hub.
+                                 @warning Only hubs with 1 to 7 downstream
+                                 ports are supported. A hub with more ports
+                                 is enabled and configured, but its ports
+                                 are never monitored: no device attached to
+                                 it ever connects, and there is no event or
+                                 error. Multi-chip "10-port" hubs usually
+                                 work, because each internal hub has at most
+                                 7 ports.                                     */
 } usb_device_flags_t;
 
 typedef enum usb_find_device_flags {
