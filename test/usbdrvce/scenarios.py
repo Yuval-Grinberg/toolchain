@@ -9,7 +9,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from cemu_usb_peer.device import Fault, InterruptDevice, LoopbackDevice, VendorTestDevice
+from cemu_usb_peer.device import (Fault, InterruptDevice, LoopbackDevice, VendorTestDevice,
+                                  device_descriptor)
+from cemu_usb_peer.hub import Hub
 from cemu_usb_peer.protocol import TransferType
 
 
@@ -48,6 +50,49 @@ def _replug(ctx, arg):
     ctx.unplug()
     ctx.h.run(20)
     ctx.plug()
+
+
+def _child(port):
+    """Loopback device that identifies its hub port through idProduct."""
+    return LoopbackDevice(device_desc=device_descriptor(pid=0x1000 + port))
+
+
+_hubs_made: List[Hub] = []  # every hub model of the current run, for the post-check log
+
+
+def _hub(ports, populated):
+    def make():
+        hub = Hub(ports=ports, children={p: (lambda p=p: _child(p)) for p in populated})
+        _hubs_made.append(hub)
+        return hub
+    return make
+
+
+def _hub_request(ctx, arg):
+    """REQ hub connect|disconnect|bounce <port>"""
+    action, port = arg.split()
+    port = int(port)
+    hub = ctx.model
+    if action == "connect":
+        hub.connect(port, _child(port))
+    elif action == "disconnect":
+        hub.disconnect(port)
+    elif action == "bounce":
+        # Connect, then disconnect right after the host has read the port
+        # status reporting the connection: B4's window.
+        hub.connect(port, _child(port))
+        hub.after_port_status[port] = lambda h, p: h.disconnect(p.number)
+    else:
+        raise RuntimeError(f"unknown hub request {arg!r}")
+
+
+def _hub_post_check(ctx):
+    if ctx.verbose:
+        for hub in _hubs_made:
+            for line in hub.log:
+                print(f"    hub{hub.nports}:", line)
+    _hubs_made.clear()
+    yield from ()
 
 
 def _sync(ctx, arg):
@@ -107,7 +152,7 @@ def _fault(ctx, arg):
 
 
 REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
-            "sync": _sync, "param": _param}
+            "sync": _sync, "param": _param, "hub": _hub_request}
 
 
 def _bulk_post_check(ctx):
@@ -255,5 +300,31 @@ ALL: List[Scenario] = [
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },
         timeout_ms=30000,
+    ),
+    Scenario(
+        name="hub",
+        program="hub",
+        factories={
+            "hub4": _hub(4, (1, 3)),
+            "hub7": _hub(7, (7,)),
+            "hub8": _hub(8, (8,)),
+            "hub15": _hub(15, (15,)),
+        },
+        expected=["hub.enumerated", "hub.is_hub_flag", "hub.children_found",
+                  "hub.children_parent", "hub.addresses_distinct", "hub.child_bulk",
+                  "hub.reset_child_is_async", "hub.reset_child_reenabled",
+                  "hub.child_bulk_after_reset", "hub.disable_child_not_supported",
+                  "hub.hotplug_connect", "hub.hotplug_bulk", "hub.hotplug_disconnect",
+                  "hub.bounce_not_lost", "hub.unplug_disconnects_children",
+                  "hub.seven_ports", "hub.eight_ports", "hub.fifteen_ports"],
+        post_check=_hub_post_check,
+        xfail={
+            "hub.reset_child_reenabled": "B16 (re-reset uses the stale address)",
+            "hub.child_bulk_after_reset": "B16",
+            "hub.bounce_not_lost": "B4",
+            "hub.eight_ports": "D27",
+            "hub.fifteen_ports": "D27",
+        },
+        timeout_ms=60000,
     ),
 ]
