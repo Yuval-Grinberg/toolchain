@@ -140,8 +140,8 @@ def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Resul
         if ctx.server and ctx.server.errors:
             results.append(Result(sc.name, "<peer>", "ERROR", ctx.server.errors[0]))
         if sc.post_check:
-            for r in sc.post_check(ctx, seen):
-                seen[r.test] = r
+            for test, outcome, detail in sc.post_check(ctx):
+                seen[test] = Result(sc.name, test, outcome, detail)
     except HeadlessError as e:
         regs = h.cmd("regs", check=False) if h.proc.poll() is None else f"exit {h.proc.returncode}"
         results.append(Result(sc.name, "<scenario>", "ERROR", f"emulator: {e}; {regs}"))

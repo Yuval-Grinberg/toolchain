@@ -9,7 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from cemu_usb_peer.device import LoopbackDevice, VendorTestDevice
+from cemu_usb_peer.device import Fault, LoopbackDevice, VendorTestDevice
+from cemu_usb_peer.protocol import TransferType
 
 
 @dataclass
@@ -47,7 +48,40 @@ def _replug(ctx, arg):
     ctx.plug()
 
 
-REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug}
+def _fault(ctx, arg):
+    """REQ fault <action> [ep=N] [dir=0|1] [type=bulk|control|interrupt] [after=N] [count=N]"""
+    action, *opts = arg.split()
+    kv = dict(o.split("=", 1) for o in opts)
+    ep = int(kv["ep"]) if "ep" in kv else None
+    direction = int(kv["dir"]) if "dir" in kv else None
+    xtype = {"bulk": TransferType.BULK, "control": TransferType.CONTROL,
+             "interrupt": TransferType.INTERRUPT}.get(kv.get("type", "bulk"))
+
+    def match(ev):
+        return (ev.xfer_type == xtype and (ep is None or ev.endpoint == ep)
+                and (direction is None or ev.direction == direction))
+
+    count = kv.get("count", "1")
+    ctx.model.faults.append(Fault(action, match, None if count == "forever" else int(count),
+                                  int(kv.get("after", "0"))))
+    ctx.received_at_fault = len(getattr(ctx.model, "received", []))
+
+
+REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault}
+
+
+def _bulk_post_check(ctx):
+    model = ctx.model
+    if model is None:
+        return []
+    before = model.received[:getattr(ctx, "received_at_fault", len(model.received))]
+    zlps = sum(1 for chunk in before if not chunk)
+    yield ("bulk.peer_saw_two_zlps", "PASS" if zlps == 2 else "FAIL",
+           f"{zlps} zero-length OUT packets (expected: explicit one + auto-terminate)")
+    after = model.received[len(before):]
+    yield ("bulk.peer_got_each_byte_once", "PASS" if sum(map(len, after)) == 0x5100 else "FAIL",
+           f"after the fault the peer accepted {sum(map(len, after))} bytes in "
+           f"{[len(c) for c in after]} for a 0x5100-byte transfer")
 
 
 ALL: List[Scenario] = [
@@ -123,5 +157,26 @@ ALL: List[Scenario] = [
             "timer.one_shot_once": "B2",
             "timer.repeat_and_stop_in_handler": "B2",
         },
+    ),
+    Scenario(
+        name="bulk",
+        program="bulk",
+        factory=lambda: LoopbackDevice(),
+        expected=["bulk.configured", "bulk.endpoints", "bulk.ep_device", "bulk.ep_address",
+                  "bulk.ep_type", "bulk.ep_mps", "bulk.ep_flags_default", "bulk.len_1", "bulk.len_63", "bulk.len_64",
+                  "bulk.len_65", "bulk.len_512", "bulk.page_crossing", "bulk.len_4096_unaligned",
+                  "bulk.len_20k_one_qtd", "bulk.len_over_one_qtd", "bulk.zlp_out",
+                  "bulk.flags_roundtrip", "bulk.auto_terminate_128",
+                  "bulk.retry_after_partial_progress", "bulk.peer_saw_two_zlps",
+                  "bulk.peer_got_each_byte_once"],
+        post_check=_bulk_post_check,
+        xfail={
+            "<scenario>": "B10 (retry after a transaction error hangs)",
+            "bulk.ep_flags_default": "B12",
+            "bulk.flags_roundtrip": "B12",
+            "bulk.retry_after_partial_progress": "B11",
+            "bulk.peer_got_each_byte_once": "B11",
+        },
+        timeout_ms=30000,
     ),
 ]
