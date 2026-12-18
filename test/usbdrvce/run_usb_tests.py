@@ -154,7 +154,10 @@ def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Resul
                 r.outcome, r.detail = "XFAIL", f"[{sc.xfail['<scenario>']}] {r.detail}"
     for test in sc.expected:
         if test not in seen:
-            results.append(Result(sc.name, test, "MISSING", "test never reported"))
+            if test in sc.xfail:
+                results.append(Result(sc.name, test, "XFAIL", f"[{sc.xfail[test]}] not reached"))
+            else:
+                results.append(Result(sc.name, test, "MISSING", "test never reported"))
     for r in seen.values():
         reason = sc.xfail.get(r.test)
         if reason:

@@ -367,3 +367,55 @@ class LoopbackDevice(Device):
     def _intr_in(self, ev: Event):
         self.interrupt_polls += 1
         return TransferStatus.COMPLETED, bytes([self.interrupt_polls & 0xFF])
+
+
+class VendorTestDevice(LoopbackDevice):
+    """LoopbackDevice plus vendor requests that script control-pipe faults.
+
+    bRequest 0x01 (OUT, no data): the first wValue attempts of each distinct
+                                  wIndex fail with a transaction error.
+    bRequest 0x02:                always STALLs.
+    bRequest 0x03 (IN):           returns wValue bytes 0, 1, 2, ...
+    bRequest 0x04:                NAKs forever (to test unplug mid-transfer).
+    """
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.attempts: Dict[int, int] = {}
+
+    def on_transfer(self, ev: Event, reply: Event) -> None:
+        if ev.type == EventType.TRANSFER_REQUEST and ev.xfer_type == TransferType.SETUP \
+                and ev.buffer and self.accepts(ev.address):
+            bm, req, value, index, _ = struct.unpack("<BBHHH", ev.buffer[:8])
+            if bm & 0x60 == 0x40 and req == 0x01:
+                n = self.attempts.get(index, 0) + 1
+                self.attempts[index] = n
+                if n <= value:
+                    self._respond(ev, reply, TransferStatus.ERRORED, None)
+                    return
+            if bm & 0x60 == 0x40 and req == 0x04:
+                self.setup = bytes(ev.buffer[:8])
+                self.data_done = False
+                self._respond(ev, reply, TransferStatus.COMPLETED, None)
+                self.nak_forever = True
+                return
+        if ev.type == EventType.TRANSFER_REQUEST and ev.endpoint == 0 and \
+                ev.xfer_type == TransferType.CONTROL and getattr(self, "nak_forever", False):
+            reply.type = EventType.TRANSFER_REQUEST
+            reply.pending = True
+            reply.address, reply.endpoint = ev.address, ev.endpoint
+            reply.xfer_type, reply.direction = ev.xfer_type, ev.direction
+            reply.length, reply.max_pkt_size = ev.length, ev.max_pkt_size
+            return
+        if ev.type == EventType.TRANSFER_REQUEST and ev.xfer_type == TransferType.SETUP:
+            self.nak_forever = False
+        super().on_transfer(ev, reply)
+
+    def request(self, bm, req, value, index, length, data, stage):
+        if bm & 0x60 == 0x40:
+            if req == 0x01:
+                return TransferStatus.COMPLETED, None
+            if req == 0x03:
+                return TransferStatus.COMPLETED, bytes(i & 0xFF for i in range(value))[:length]
+            return TransferStatus.STALLED, None
+        return super().request(bm, req, value, index, length, data, stage)

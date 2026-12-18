@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
-from cemu_usb_peer.device import LoopbackDevice
+from cemu_usb_peer.device import LoopbackDevice, VendorTestDevice
 
 
 @dataclass
@@ -83,6 +83,45 @@ ALL: List[Scenario] = [
             "enum.reset_is_async": "D10",
             "enum.address_zero_after_disable": "D9",
             "enum.replug_140_times": "B1",
+        },
+    ),
+    Scenario(
+        name="ctrl",
+        program="ctrl",
+        factory=lambda: VendorTestDevice(),
+        expected=["ctrl.no_errors_retries_1", "ctrl.one_error_retries_2",
+                  "ctrl.retries_1_allows_one_retry", "ctrl.retries_is_total_attempts",
+                  "ctrl.last_attempt_succeeds", "ctrl.retries_0_is_forever", "ctrl.retry_forever",
+                  "ctrl.stall_is_failed", "ctrl.pipe_usable_after_stall", "ctrl.in_short_transferred",
+                  "ctrl.schedule", "ctrl.nak_pending", "ctrl.unplug_no_device", "ctrl.disconnected",
+                  "ctrl.replugged"],
+        xfail={
+            "<scenario>": "B10",
+            "ctrl.one_error_retries_2": "B10",
+            "ctrl.retries_1_allows_one_retry": "B10, then D8 (documented reading)",
+            "ctrl.retries_is_total_attempts": "B10",
+            "ctrl.last_attempt_succeeds": "B10",
+            "ctrl.retries_0_is_forever": "B10",
+            "ctrl.retry_forever": "B10",
+        },
+    ),
+    Scenario(
+        name="event",
+        program="event",
+        factory=lambda: LoopbackDevice(),
+        expected=["event.connected_seen", "event.ignore_is_not_an_error",
+                  "event.debug_events_delivered"],
+        xfail={"event.ignore_is_not_an_error": "D7"},
+    ),
+    Scenario(
+        name="timer",
+        program="timer",
+        expected=["timer.not_early", "timer.one_shot_fires", "timer.one_shot_once",
+                  "timer.repeat_and_stop_in_handler", "timer.stop_cancels"],
+        xfail={
+            "timer.one_shot_fires": "B2",
+            "timer.one_shot_once": "B2",
+            "timer.repeat_and_stop_in_handler": "B2",
         },
     ),
 ]
