@@ -66,6 +66,7 @@ static usb_error_t configure(void) {
 
 int main(void) {
     NOTE("start");
+    usbtest_stopwatch_start();
     usb_error_t error;
 
     /* --- interrupt endpoints and frame number --- */
@@ -116,6 +117,19 @@ int main(void) {
           completions[2] > 25 && completions[3] > 5, "completions %u %u %u %u",
           completions[0], completions[1], completions[2], completions[3]);
     unplug();
+    {
+        /* The device's interrupt endpoints are unlinked again, so polling
+         * must skip the empty periodic list (PF1): about 300 cycles rather
+         * than the 18700 of a full walk. */
+        usbtest_pump(20);
+        TIME_BEGIN(p);
+        usb_PollTransfers();
+        uint32_t cycles = usbtest_now() - p_start - usbtest_read_cost;
+        METRIC("events/poll_transfers_after_intr_unplug", cycles, "cycles");
+        CHECK("intr.poll_skips_empty_periodic_list", cycles < 5000,
+              "usb_PollTransfers took %lu cycles after the interrupt endpoints went away",
+              (unsigned long)cycles);
+    }
     usb_Cleanup();
 
     /* --- USB_INIT_FLSZ_0: no periodic schedule --- */

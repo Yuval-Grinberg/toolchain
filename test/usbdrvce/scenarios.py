@@ -577,7 +577,7 @@ ALL: List[Scenario] = [
             "isoc": lambda: LoopbackDevice(isoc=True),
         },
         expected=["intr.configured", "intr.interval_rounding", "intr.transfers_complete",
-                  "frame.advances_once_per_ms", "frame.low_bits_zero_at_full_speed",
+                  "intr.poll_skips_empty_periodic_list", "frame.advances_once_per_ms", "frame.low_bits_zero_at_full_speed",
                   "intr.flsz0_init", "intr.flsz0_set_configuration_is_schedule_full",
                   "isoc.set_configuration_with_isoc_in_alt0",
                   "intr.ep1_polled_every_1_frames", "intr.ep2_polled_every_8_frames",

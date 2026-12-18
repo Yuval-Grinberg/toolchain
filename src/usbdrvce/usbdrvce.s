@@ -347,6 +347,7 @@ freeList32Align32:       .space 3
 freeList64Align256:      .space 3
 timerList:               .space 3
 resetList:               .space 3
+intrScheduled:           .space 3  ; interrupt endpoints linked into the periodic list
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -620,6 +621,7 @@ assert (endpoint.smask+2 == endpoint.hubInfo)
 assert (deviceStatus+1 == tempEndpointStatus)
 	ld	(deviceStatus), hl	;0
 	ld	(timerList), hl	;0
+	ld	(intrScheduled), hl	;0
 	dec	hl
 	ld	(asyncCleanupReady), hl	;-1
 	ld	(intrCleanupReady), hl	;-1
@@ -3081,8 +3083,15 @@ _CreateEndpoint.schedule:
 	push	de
 	pop	iy
 	ld	(iy + (endpoint.offset - endpoint)), a
+	jr	nz, _CreateEndpoint.notScheduled
+	; Linked into the periodic list: usb_PollTransfers walks it from now on.
+	ld	hl, (intrScheduled)	; inc/dec of hl keep the flags
+	inc	hl
+	ld	(intrScheduled), hl
 	ld	hl, USB_ERROR_SCHEDULE_FULL
-	ret	z
+	ret
+_CreateEndpoint.notScheduled:
+	ld	hl, USB_ERROR_SCHEDULE_FULL
 	; Not linked into any frame and its bandwidth was never counted, so
 	; _CleanupEndpoint must not try to unlink it: give it the isochronous
 	; type (3 -> 1), which it simply frees.
@@ -3187,6 +3196,9 @@ assert (~(CONTROL_TRANSFER | BULK_TRANSFER) & 1 << 0)
 	rrca
 assert (~ISOCHRONOUS_TRANSFER & 1 << 1)
 	jr	nc, _CleanupEndpoint.isoc
+	ld	hl, (intrScheduled)	; inc/dec of hl keep the flags (cf is used below)
+	dec	hl
+	ld	(intrScheduled), hl
 assert (endpoint.interval+1 == endpoint.offset)
 	ld	bc, (ix + (endpoint.interval - endpoint))
 	sbc	hl, hl
@@ -4921,6 +4933,13 @@ usb_PollTransfers.enabled:
 	ret	nz
 .equ usb_PollTransfers.enable, RET_NZ
 .equ usb_PollTransfers.disable, RET_OPCODE
+	; No interrupt endpoint is scheduled: the periodic walk would visit every
+	; frame list slot (about 18700 cycles) and find nothing (PF1).
+	ld	hl, (intrScheduled)
+	ld	a, (intrScheduled+2)
+	or	a, h
+	or	a, l
+	ret	z	; hl = 0, zf, cf = 0: what the walk returns when it finds nothing
 	push	ix
 	ld	ix, periodicList
 	ld	b, 1 << 7
