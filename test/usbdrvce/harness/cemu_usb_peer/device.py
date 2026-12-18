@@ -1,0 +1,369 @@
+"""Peer models where the *peer* is a USB device (the calculator is host)."""
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .protocol import Event, EventType, Speed, TransferStatus, TransferType
+
+# A handler returns (status, data). data is bytes for IN, ignored for OUT.
+Handler = Callable[[Event], Tuple[TransferStatus, Optional[bytes]]]
+
+
+def device_descriptor(vid=0x1234, pid=0x5678, bcd_usb=0x0200, cls=0, subcls=0, proto=0,
+                      mps0=64, bcd_device=0x0100, manufacturer=0, product=0, serial=0,
+                      configurations=1) -> bytes:
+    return struct.pack("<BBHBBBBHHHBBBB", 18, 1, bcd_usb, cls, subcls, proto, mps0,
+                       vid, pid, bcd_device, manufacturer, product, serial, configurations)
+
+
+def interface_descriptor(number, alt=0, endpoints=0, cls=0xFF, subcls=0, proto=0, string=0):
+    return struct.pack("<BBBBBBBBB", 9, 4, number, alt, endpoints, cls, subcls, proto, string)
+
+
+def endpoint_descriptor(address, attributes, mps, interval=0):
+    return struct.pack("<BBBBHB", 7, 5, address, attributes, mps, interval)
+
+
+def configuration_descriptor(value, body: bytes, interfaces=1, attributes=0x80, power=50):
+    total = 9 + len(body)
+    return struct.pack("<BBHBBBBB", 9, 2, total, interfaces, value, 0, attributes, power) + body
+
+
+def string_descriptor(text: str) -> bytes:
+    data = text.encode("utf-16-le")
+    return bytes([2 + len(data), 3]) + data
+
+
+LANGIDS = bytes([4, 3, 0x09, 0x04])
+
+
+@dataclass
+class Fault:
+    """Inject a failure into matching transfers.
+
+    action: 'stall' | 'nak' | 'error' | 'babble' | 'overflow' | 'drop'
+    match:  predicate on the request event
+    count:  how many times to fire (None = forever)
+    after:  let this many matching transfers through first
+    """
+    action: str
+    match: Callable[[Event], bool]
+    count: Optional[int] = 1
+    after: int = 0
+    fired: int = 0
+    seen: int = 0
+
+    def take(self, ev: Event) -> bool:
+        if not self.match(ev):
+            return False
+        self.seen += 1
+        if self.seen <= self.after:
+            return False
+        if self.count is not None and self.fired >= self.count:
+            return False
+        self.fired += 1
+        return True
+
+
+STATUS_FOR = {
+    "stall": TransferStatus.STALLED,
+    "error": TransferStatus.ERRORED,
+    "babble": TransferStatus.BABBLED,
+    "overflow": TransferStatus.OVERFLOWED,
+}
+
+
+class Peer:
+    """Base peer: dispatches by event type and builds the reply."""
+
+    host = False
+    speed = Speed.FULL
+
+    def __init__(self):
+        self.log: List[str] = []
+        self.timer_request: Optional[Tuple[int, int]] = None  # (mode, useconds)
+
+    def handle(self, ev: Event) -> Event:
+        reply = Event(type=EventType.NO_EVENT, host=self.host, speed=self.speed)
+        t = ev.type
+        if t == EventType.INIT:
+            self.on_init(ev, reply)
+        elif t == EventType.RESET:
+            self.on_reset()
+        elif t in (EventType.TRANSFER_REQUEST, EventType.TRANSFER_RESPONSE):
+            self.on_transfer(ev, reply)
+        elif t == EventType.TIMER:
+            self.on_timer(ev, reply)
+        elif t == EventType.DESTROY:
+            self.on_destroy()
+        elif t == EventType.NO_EVENT:
+            self.on_idle(reply)
+        else:
+            self.on_other(ev, reply)
+        return reply
+
+    # hooks
+    def on_init(self, ev: Event, reply: Event) -> None:
+        pass
+
+    def on_reset(self) -> None:
+        pass
+
+    def on_transfer(self, ev: Event, reply: Event) -> None:
+        pass
+
+    def on_timer(self, ev: Event, reply: Event) -> None:
+        pass
+
+    def on_idle(self, reply: Event) -> None:
+        if self.timer_request:
+            mode, us = self.timer_request
+            self.timer_request = None
+            reply.type = EventType.TIMER
+            reply.timer_mode, reply.timer_us = mode, us
+
+    def on_destroy(self) -> None:
+        pass
+
+    def on_other(self, ev: Event, reply: Event) -> None:
+        pass
+
+
+class Device(Peer):
+    """A configurable USB 2.0 full-speed device.
+
+    Standard requests are handled per USB 2.0 chapter 9; class/vendor requests
+    go to ``control_handler``; non-zero endpoints go to ``endpoints``.
+    """
+
+    def __init__(self, device_desc: bytes = None, configs: List[bytes] = None,
+                 strings: Dict[int, str] = None, speed: Speed = Speed.FULL):
+        super().__init__()
+        self.speed = speed
+        self.device_desc = device_desc or device_descriptor()
+        self.configs = configs or [configuration_descriptor(1, interface_descriptor(0))]
+        self.strings = strings or {}
+        self.address = 0
+        self.configuration = 0
+        self.alt_settings: Dict[int, int] = {}
+        self.halted: set = set()
+        self.endpoints: Dict[Tuple[int, int], Handler] = {}  # (ep, dir) -> handler
+        self.control_handler: Optional[Callable[[bytes, Optional[bytes]],
+                                                Tuple[TransferStatus, Optional[bytes]]]] = None
+        self.faults: List[Fault] = []
+        self.setup: Optional[bytes] = None
+        self.setup_count = 0
+        self.data_done = False
+        self.out_data: Optional[bytes] = None
+        self.requests: List[Tuple[int, int, int, int, int]] = []
+        self.addresses_assigned: List[int] = []
+        self.resets = 0
+
+    # -- helpers -------------------------------------------------------------
+    def on_reset(self) -> None:
+        self.resets += 1
+        self.address = 0
+        self.configuration = 0
+        self.alt_settings.clear()
+        self.halted.clear()
+
+    def accepts(self, address: int) -> bool:
+        return address == self.address
+
+    def _fault(self, ev: Event) -> Optional[str]:
+        for f in self.faults:
+            if f.take(ev):
+                return f.action
+        return None
+
+    @staticmethod
+    def _respond(ev: Event, reply: Event, status: TransferStatus, data: Optional[bytes]) -> None:
+        reply.type = EventType.TRANSFER_RESPONSE
+        reply.address, reply.endpoint = ev.address, ev.endpoint
+        reply.xfer_type, reply.direction = ev.xfer_type, ev.direction
+        reply.max_pkt_size = ev.max_pkt_size
+        reply.status = status
+        if status == TransferStatus.COMPLETED and ev.direction and data is not None:
+            data = bytes(data[:ev.length])
+            reply.buffer, reply.length = data, len(data)
+        else:
+            reply.buffer, reply.length = None, 0
+            if status == TransferStatus.COMPLETED and not ev.direction:
+                # OUT: report every byte as accepted (drives the data toggle)
+                reply.length = ev.length
+
+    def on_transfer(self, ev: Event, reply: Event) -> None:
+        if ev.type != EventType.TRANSFER_REQUEST:
+            return
+        if not self.accepts(ev.address) or ev.status != TransferStatus.COMPLETED:
+            self._respond(ev, reply, TransferStatus.ERRORED, None)
+            return
+        action = self._fault(ev)
+        if action == "nak":
+            # Leave the transaction active; the host retries next frame.
+            reply.type = EventType.TRANSFER_REQUEST
+            reply.pending = True
+            reply.address, reply.endpoint = ev.address, ev.endpoint
+            reply.xfer_type, reply.direction = ev.xfer_type, ev.direction
+            reply.length, reply.max_pkt_size = ev.length, ev.max_pkt_size
+            return
+        if action == "drop":
+            return
+        if action in STATUS_FOR:
+            self._respond(ev, reply, STATUS_FOR[action], None)
+            return
+        if ev.xfer_type == TransferType.SETUP:
+            self.setup = bytes(ev.buffer[:8]) if ev.buffer else bytes(8)
+            self.setup_count += 1
+            self.data_done = False
+            self._respond(ev, reply, TransferStatus.COMPLETED, None)
+            return
+        if ev.endpoint == 0:
+            status, data = self._control(ev)
+            self._respond(ev, reply, status, data)
+            return
+        key = (ev.endpoint, ev.direction)
+        if key in self.halted:
+            self._respond(ev, reply, TransferStatus.STALLED, None)
+            return
+        handler = self.endpoints.get(key)
+        if handler is None:
+            self._respond(ev, reply, TransferStatus.STALLED, None)
+            return
+        status, data = handler(ev)
+        if status == "nak":
+            reply.type = EventType.TRANSFER_REQUEST
+            reply.pending = True
+            reply.address, reply.endpoint = ev.address, ev.endpoint
+            reply.xfer_type, reply.direction = ev.xfer_type, ev.direction
+            reply.length, reply.max_pkt_size = ev.length, ev.max_pkt_size
+            return
+        self._respond(ev, reply, status, data)
+
+    # -- control pipe ----------------------------------------------------------
+    def _control(self, ev: Event) -> Tuple[TransferStatus, Optional[bytes]]:
+        if self.setup is None:
+            return TransferStatus.STALLED, None
+        bm, req, value, index, length = struct.unpack("<BBHHH", self.setup)
+        data_in = bool(bm & 0x80)
+        is_data_stage = length > 0 and ev.direction == int(data_in) and not self.data_done
+        out_data = ev.buffer[:ev.length] if (not ev.direction and ev.buffer) else None
+        if is_data_stage:
+            self.data_done = True
+            if not data_in:
+                # OUT data stage: let the request see the data, apply at status
+                self.out_data = out_data
+                return TransferStatus.COMPLETED, None
+            status, data = self.request(bm, req, value, index, length, None, stage="data")
+            return status, data
+        # status stage (or a request without data)
+        self.requests.append((bm, req, value, index, length))
+        if data_in and length > 0:
+            return TransferStatus.COMPLETED, None
+        status, _ = self.request(bm, req, value, index, length,
+                                 getattr(self, "out_data", None), stage="status")
+        self.out_data = None
+        return status, None
+
+    def request(self, bm, req, value, index, length, data, stage):
+        """Answer one control request. Return (status, data_for_IN)."""
+        if bm & 0x60:  # class or vendor
+            if self.control_handler:
+                return self.control_handler(self.setup, data if stage == "status" else None)
+            return TransferStatus.STALLED, None
+        recipient = bm & 0x1F
+        if req == 0x06 and bm == 0x80:  # GET_DESCRIPTOR
+            kind, idx = value >> 8, value & 0xFF
+            desc = self.get_descriptor(kind, idx, index)
+            if desc is None:
+                return TransferStatus.STALLED, None
+            return TransferStatus.COMPLETED, desc[:length]
+        if req == 0x05 and bm == 0x00:  # SET_ADDRESS (takes effect after status)
+            if value > 127:
+                return TransferStatus.STALLED, None
+            self.address = value
+            self.addresses_assigned.append(value)
+            return TransferStatus.COMPLETED, None
+        if req == 0x09 and bm == 0x00:  # SET_CONFIGURATION
+            if value and not any(c[5] == value for c in self.configs):
+                return TransferStatus.STALLED, None
+            self.configuration = value
+            return TransferStatus.COMPLETED, None
+        if req == 0x08 and bm == 0x80:  # GET_CONFIGURATION
+            return TransferStatus.COMPLETED, bytes([self.configuration])
+        if req == 0x00 and data_in_request(bm):  # GET_STATUS
+            if recipient == 2:
+                return TransferStatus.COMPLETED, bytes([1 if self._ep_key(index) in self.halted else 0, 0])
+            return TransferStatus.COMPLETED, bytes([0, 0])
+        if req in (0x01, 0x03) and recipient == 2 and value == 0:  # CLEAR/SET_FEATURE(HALT)
+            key = self._ep_key(index)
+            if req == 0x01:
+                self.halted.discard(key)
+            else:
+                self.halted.add(key)
+            return TransferStatus.COMPLETED, None
+        if req == 0x0B and bm == 0x01:  # SET_INTERFACE
+            self.alt_settings[index] = value
+            return TransferStatus.COMPLETED, None
+        if req == 0x0A and bm == 0x81:  # GET_INTERFACE
+            return TransferStatus.COMPLETED, bytes([self.alt_settings.get(index, 0)])
+        return TransferStatus.STALLED, None
+
+    @staticmethod
+    def _ep_key(index: int) -> Tuple[int, int]:
+        return (index & 0x0F, 1 if index & 0x80 else 0)
+
+    def get_descriptor(self, kind: int, idx: int, langid: int) -> Optional[bytes]:
+        if kind == 1:
+            return self.device_desc
+        if kind == 2:
+            return self.configs[idx] if idx < len(self.configs) else None
+        if kind == 3:
+            if idx == 0:
+                return LANGIDS
+            return string_descriptor(self.strings[idx]) if idx in self.strings else None
+        return None
+
+
+def data_in_request(bm: int) -> bool:
+    return bool(bm & 0x80)
+
+
+class LoopbackDevice(Device):
+    """Vendor device with a bulk OUT endpoint whose data the bulk IN echoes,
+    plus an optional interrupt IN endpoint."""
+
+    def __init__(self, mps: int = 64, interrupt_interval: int = 0, isoc: bool = False, **kw):
+        eps = endpoint_descriptor(0x81, 2, mps) + endpoint_descriptor(0x02, 2, mps)
+        count = 2
+        if interrupt_interval:
+            eps += endpoint_descriptor(0x83, 3, 8, interrupt_interval)
+            count += 1
+        if isoc:
+            eps += endpoint_descriptor(0x84, 1, 64, 1)
+            count += 1
+        cfg = configuration_descriptor(1, interface_descriptor(0, endpoints=count) + eps)
+        super().__init__(configs=[cfg], **kw)
+        self.pending = bytearray()
+        self.received: List[bytes] = []
+        self.interrupt_polls = 0
+        self.endpoints[(2, 0)] = self._bulk_out
+        self.endpoints[(1, 1)] = self._bulk_in
+        self.endpoints[(3, 1)] = self._intr_in
+
+    def _bulk_out(self, ev: Event):
+        data = ev.buffer[:ev.length] if ev.buffer else b""
+        self.received.append(bytes(data))
+        self.pending += data
+        return TransferStatus.COMPLETED, None
+
+    def _bulk_in(self, ev: Event):
+        data = bytes(self.pending[:ev.length])
+        del self.pending[:len(data)]
+        return TransferStatus.COMPLETED, data
+
+    def _intr_in(self, ev: Event):
+        self.interrupt_polls += 1
+        return TransferStatus.COMPLETED, bytes([self.interrupt_polls & 0xFF])

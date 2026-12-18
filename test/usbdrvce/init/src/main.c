@@ -1,0 +1,98 @@
+/* T-init: library lifecycle with nothing plugged in. Audit items D17, D28. */
+#include "usbtest.h"
+
+static unsigned events_seen;
+static unsigned role_events;
+static usb_role_t last_role;
+static bool in_init;
+static unsigned role_events_in_init;
+
+static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
+    (void)data;
+    events_seen++;
+    if (event == USB_ROLE_CHANGED_EVENT) {
+        role_events++;
+        last_role = *(usb_role_t *)event_data;
+        if (in_init) {
+            role_events_in_init++;
+        }
+    }
+    return USB_SUCCESS;
+}
+
+int main(void) {
+    NOTE("start");
+    usb_error_t error;
+
+    /* D28: usb_Init dispatches USB_ROLE_CHANGED_EVENT from inside the call. */
+    in_init = true;
+    error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    in_init = false;
+    CHECK("init.returns_success", error == USB_SUCCESS, "usb_Init -> %d", error);
+    CHECK("init.role_changed_during_init", role_events_in_init == 1,
+          "role events during usb_Init: %u", role_events_in_init);
+    NOTE("role after init: event=%02X GetRole=%02X", last_role, usb_GetRole());
+
+    /* Timer 2 counter helpers work (D1: not all timer functions are broken). */
+    CHECK("init.ms_to_cycles", usb_MsToCycles(1) == 48000u && usb_MsToCycles(10) == 480000u,
+          "usb_MsToCycles(1)=%lu", (unsigned long)usb_MsToCycles(1));
+    {
+        uint32_t a = usb_GetCycleCounter();
+        usbtest_pump(5);
+        uint32_t b = usb_GetCycleCounter();
+        uint32_t ms = (b - a) / 48000u;
+        CHECK("init.cycle_counter_advances", ms >= 5 && ms <= 7, "5 ms pump took %lu ms",
+              (unsigned long)ms);
+    }
+    {
+        uint24_t a = usb_GetCounter();
+        usbtest_pump(4);
+        uint24_t b = usb_GetCounter();
+        /* "375 per 2 ms" (48000 / 256 per ms) */
+        unsigned diff = (unsigned)(b - a);
+        CHECK("init.counter_rate", diff >= 700 && diff <= 1000, "4 ms advanced counter by %u", diff);
+    }
+
+    CHECK("init.handle_events_idle", usb_HandleEvents() == USB_SUCCESS, "HandleEvents failed");
+
+    /* After cleanup every API reports USB_ERROR_SYSTEM (usbInited != 1). */
+    usb_Cleanup();
+    error = usb_ResetDevice(usb_RootHub());
+    CHECK("init.system_after_cleanup", error == USB_ERROR_SYSTEM, "ResetDevice after Cleanup -> %d", error);
+    /* D29: the event pump does not check usbInited and runs on zeroed state. */
+    error = usb_HandleEvents();
+    CHECK("init.handle_events_after_cleanup_is_system", error == USB_ERROR_SYSTEM,
+          "HandleEvents after Cleanup -> %d", error);
+
+    /* Re-init works and fires the role event again. */
+    role_events = 0;
+    error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    CHECK("init.reinit", error == USB_SUCCESS && role_events == 1, "reinit -> %d, role events %u",
+          error, role_events);
+    usb_Cleanup();
+
+    /* A NULL callback is accepted (undocumented). */
+    error = usb_Init(NULL, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    CHECK("init.null_callback", error == USB_SUCCESS && usb_HandleEvents() == USB_SUCCESS,
+          "usb_Init(NULL) -> %d", error);
+    usb_Cleanup();
+
+    /* D17: enabling the timer 3 interrupt makes calls fail with USB_ERROR_SYSTEM. */
+    error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    {
+        volatile uint24_t *int_mask = (volatile uint24_t *)0xF00004;
+        uint24_t saved = *int_mask;
+        *int_mask = saved | (1 << 3); /* intTmr3 */
+        error = usb_ResetDevice(usb_RootHub());
+        usb_error_t pump = usb_HandleEvents();
+        *int_mask = saved;
+        CHECK("init.timer3_interrupt_is_system_error", error == USB_ERROR_SYSTEM,
+              "ResetDevice with timer 3 interrupt enabled -> %d", error);
+        CHECK("init.timer3_handle_events_is_system_error", pump == USB_ERROR_SYSTEM,
+              "HandleEvents with timer 3 interrupt enabled -> %d", pump);
+    }
+    usb_Cleanup();
+
+    DONE();
+    return 0;
+}
