@@ -7,12 +7,15 @@ then has to pass.
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
+from cemu_usb_peer.cdc import CdcAcmDevice
 from cemu_usb_peer.device import (Fault, InterruptDevice, LoopbackDevice, VendorTestDevice,
                                   device_descriptor)
 from cemu_usb_peer.host import Host
+from cemu_usb_peer.msd import MsdDevice
 from cemu_usb_peer.hub import Hub
 from cemu_usb_peer.protocol import TransferStatus
 from cemu_usb_peer.protocol import TransferType
@@ -291,6 +294,87 @@ def _send_link_file(ctx, run):
     ctx.h.run(3000)
 
 
+def _srl_host_post_check(ctx):
+    model = ctx.model
+    if not isinstance(model, CdcAcmDevice):
+        return
+    ok = model.baud == 115200
+    yield ("srl.peer_baud", "PASS" if ok else "FAIL",
+           "" if ok else f"line coding {model.line_coding.hex()}, requests {model.class_requests}")
+
+
+def _srl_device_script(host):
+    """srl-device: the host side of srl/src/main.c mode 1."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=9)
+    r["host.enumerated"] = (device is not None and device[4] == 2,
+                            host.results.get("enumerate"))
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == done, status)
+    coding = (57600).to_bytes(4, "little") + bytes([0, 0, 8])
+    status, _ = yield from host.control(0x21, 0x20, 0, 0, 7, coding)  # SET_LINE_CODING
+    r["host.set_line_coding"] = (status == done, status)
+    status, data = yield from host.control(0xA1, 0x21, 0, 0, 7)  # GET_LINE_CODING
+    r["host.get_line_coding"] = (status == done and data == coding, f"{status} {data!r}")
+    # srldrvce's ACM descriptor declares no capabilities (bmCapabilities 0)
+    # and the library STALLs SET_CONTROL_LINE_STATE, which CDC allows.
+    status, _ = yield from host.control(0x21, 0x22, 3, 0, 0)  # SET_CONTROL_LINE_STATE
+    r["host.set_control_line_state_stalls"] = (status == TransferStatus.STALLED, status)
+    status = yield from host.bulk_out(4, b"ping serial", timeout_ms=2000)
+    st_in, data = yield from host.bulk_in(3, 11, timeout_ms=3000)
+    r["host.serial_echo"] = (status == done and data == b"ping serial",
+                             f"{status} {st_in} {data!r}")
+
+
+MSD_BLOCKS = 8192  # msd/src/main.c expects this layout
+
+
+def msd_image() -> bytes:
+    """8192 blocks; byte i of block b is (b * 31 + i) & 0xFF. Block 0 is an MBR
+    with type 0x0C at 2048 (4096 blocks) and type 0x83 at 6144 (2048 blocks)."""
+    image = bytearray(MSD_BLOCKS * 512)
+    for b in range(MSD_BLOCKS):
+        image[b * 512:(b + 1) * 512] = bytes((b * 31 + i) & 0xFF for i in range(512))
+    mbr = bytearray(512)
+    for n, (kind, first, size) in enumerate(((0x0C, 2048, 4096), (0x83, 6144, 2048))):
+        e = 446 + 16 * n
+        mbr[e + 4] = kind
+        mbr[e + 8:e + 12] = first.to_bytes(4, "little")
+        mbr[e + 12:e + 16] = size.to_bytes(4, "little")
+    mbr[510:512] = b"\x55\xaa"
+    image[:512] = mbr
+    return bytes(image)
+
+
+def _msd_device():
+    fd, path = tempfile.mkstemp(prefix="usbtest-msd-", suffix=".img")
+    with os.fdopen(fd, "wb") as f:
+        f.write(msd_image())
+    return MsdDevice(path)
+
+
+def _msd_post_check(ctx):
+    model = ctx.model
+    if not isinstance(model, MsdDevice):
+        return
+    model.image.flush()
+    model.image.seek(100 * 512)
+    written = model.image.read(1024)
+    expected = bytes((0xA5 ^ i ^ (i >> 8)) & 0xFF for i in range(1024))
+    ok = written == expected
+    yield ("msd.peer_has_written_blocks", "PASS" if ok else "FAIL",
+           "" if ok else "blocks 100-101 in the image differ from what was written")
+    model.image.seek(0)
+    untouched = model.image.read()
+    reference = bytearray(msd_image())
+    reference[100 * 512:102 * 512] = expected
+    ok = untouched == bytes(reference)
+    yield ("msd.peer_rest_untouched", "PASS" if ok else "FAIL",
+           "" if ok else "blocks other than 100-101 changed")
+    os.unlink(model.image.name)
+
+
 ALL: List[Scenario] = [
     Scenario(
         name="stale",
@@ -465,6 +549,53 @@ ALL: List[Scenario] = [
         expected=["os.init", "os.device_configured", "host.enumerated",
                   "host.set_configuration", "os.link_after_cleanup"],
         post_check=_dev_post_check,
+    ),
+    Scenario(
+        name="srl-host",
+        program="srl",
+        factory=CdcAcmDevice,
+        params={"mode": 0},
+        expected=["srl.init", "srl.host_open", "srl.host_type_cdc", "srl.host_echo_short",
+                  "srl.host_echo_300", "srl.host_disconnected_event",
+                  "srl.host_handle_events_after_unplug", "srl.host_read_after_unplug",
+                  "srl.host_write_after_unplug", "srl.peer_baud"],
+        post_check=_srl_host_post_check,
+        xfail={
+            # srldrvce: decision pending (2026-12-18), so not changed yet.
+            "srl.host_handle_events_after_unplug": "S2",
+            "srl.host_read_after_unplug": "S1",
+            "srl.host_write_after_unplug": "S1",
+        },
+        timeout_ms=30000,
+    ),
+    Scenario(
+        name="srl-device",
+        program="srl",
+        factory=lambda: Host(_srl_device_script),
+        params={"mode": 1},
+        expected=["srl.init", "srl.device_configured", "srl.device_open", "srl.device_read",
+                  "srl.device_write", "host.enumerated", "host.set_configuration",
+                  "host.set_line_coding", "host.get_line_coding",
+                  "host.set_control_line_state_stalls", "host.serial_echo"],
+        post_check=_dev_post_check,
+        timeout_ms=30000,
+    ),
+    Scenario(
+        name="msd",
+        program="msd",
+        factory=_msd_device,
+        expected=["msd.open", "msd.info_block_size", "msd.info_block_count", "msd.read_one",
+                  "msd.read_four", "msd.read_last_block", "msd.write_read_back",
+                  "msd.read_async", "msd.partition_count", "msd.partition_first_lba",
+                  "msd.partition_last_lba", "msd.peer_has_written_blocks",
+                  "msd.peer_rest_untouched"],
+        post_check=_msd_post_check,
+        xfail={
+            # Documented only in this effort (decision 2026-12-18).
+            "msd.info_block_count": "M2",
+            "msd.partition_last_lba": "M1",
+        },
+        timeout_ms=30000,
     ),
     Scenario(
         name="dev",

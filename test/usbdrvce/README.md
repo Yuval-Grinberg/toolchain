@@ -8,7 +8,9 @@ USB peers. They are the runtime source of truth for the library's behaviour.
   PASS|FAIL`, `NOTE`, `REQ <word>` and `DONE` lines on the debug console.
 * **Peer side:** `harness/cemu_usb_peer` answers CEmu's `bridge` USB backend
   (CEmu `core/usb/bridge.md`). It has a configurable device model with fault
-  injection (`device.py`), a mass-storage model (`msd.py`), a hub
+  injection (`device.py`), a mass-storage model (`msd.py`, used by the
+  `msd` scenario for msddrvce), a CDC-ACM serial device (`cdc.py`, used by
+  `srl-host` for srldrvce), a hub
   (`hub.py`) with devices behind its ports, and a scriptable host
   (`host.py`) for the calculator in the device role (`dev` and `dev-halt`
   scenarios).
