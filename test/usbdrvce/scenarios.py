@@ -26,6 +26,7 @@ class Scenario:
     xfail: Dict[str, str] = field(default_factory=dict)
     post_check: Optional[Callable] = None
     seed: Optional[int] = None  # override the runner's CEMU_SEED
+    params: Dict[str, int] = field(default_factory=dict)  # answers to REQ param
 
     def on_request(self, ctx, word: str, arg: str) -> None:
         handler = REQUESTS.get(word)
@@ -48,6 +49,16 @@ def _replug(ctx, arg):
     ctx.plug()
 
 
+def _sync(ctx, arg):
+    addr, label, window = arg.split()
+    ctx.sync(int(addr, 16), label, int(window))
+
+
+def _param(ctx, arg):
+    name, addr, default = arg.split()
+    ctx.param(name, int(addr, 16), int(default))
+
+
 def _fault(ctx, arg):
     """REQ fault <action> [ep=N] [dir=0|1] [type=bulk|control|interrupt] [after=N] [count=N]"""
     action, *opts = arg.split()
@@ -67,7 +78,8 @@ def _fault(ctx, arg):
     ctx.received_at_fault = len(getattr(ctx.model, "received", []))
 
 
-REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault}
+REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
+            "sync": _sync, "param": _param}
 
 
 def _bulk_post_check(ctx):
@@ -178,5 +190,11 @@ ALL: List[Scenario] = [
             "bulk.peer_got_each_byte_once": "B11",
         },
         timeout_ms=30000,
+    ),
+    Scenario(
+        name="timing",
+        program="timing",
+        expected=["timing.empty_window_is_zero", "timing.spin_1ms", "timing.pump_10ms_matches",
+                  "timing.param_roundtrip", "timing.usb_counter_is_cpu_clock"],
     ),
 ]

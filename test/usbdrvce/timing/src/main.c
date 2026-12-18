@@ -1,0 +1,83 @@
+/*
+ * Self-check of the timing harness (plan Phase 2): the stopwatch, METRIC
+ * reporting, the sync handshake used for CPU-busy windows, and parameters.
+ * run_usb_tests.py --param slowdown_cycles=48000 --perf must then fail on
+ * exactly timing/work.
+ */
+#include "usbtest.h"
+
+static volatile uint24_t sink;
+
+static void work(void) {
+    for (unsigned i = 0; i < 2000; i++) {
+        sink += i * 3;
+    }
+}
+
+int main(void) {
+    NOTE("start");
+    uint32_t value;
+
+    usbtest_stopwatch_start();
+    NOTE("stopwatch read cost %lu cycles", (unsigned long)usbtest_read_cost);
+    {
+        uint32_t t0 = usbtest_now();
+        value = usbtest_now() - t0 - usbtest_read_cost;
+        CHECK("timing.empty_window_is_zero", value == 0, "empty window %lu cycles", (unsigned long)value);
+    }
+    {
+        TIME_BEGIN(spin);
+        usbtest_spin_cycles(48000);
+        uint32_t t = usbtest_now() - spin_start - usbtest_read_cost;
+        METRIC("spin_1ms", t, "cycles");
+        /* the spin re-reads the timer, so it may overshoot by one loop pass */
+        CHECK("timing.spin_1ms", t >= 48000 && t < 48000 + 2000, "%lu cycles", (unsigned long)t);
+    }
+
+    unsigned slowdown = usbtest_param("slowdown_cycles", 0);
+    CHECK("timing.param_roundtrip", slowdown == 0 || slowdown >= 1000, "slowdown %u", slowdown);
+    {
+        TIME_BEGIN(w);
+        work();
+        if (slowdown) {
+            usbtest_spin_cycles(slowdown);
+        }
+        TIME_END(w, "work");
+    }
+
+    usb_Init(NULL, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
+    {
+        /* Rate of the library's counter against the CPU-clock stopwatch. */
+        uint32_t c0 = usb_GetCycleCounter();
+        uint32_t t0 = usbtest_now();
+        usbtest_spin_cycles(480000);
+        uint32_t c1 = usb_GetCycleCounter();
+        uint32_t t1 = usbtest_now();
+        int32_t skew = (int32_t)((c1 - c0) - (t1 - t0));
+        METRIC("usb_counter_skew_per_10ms", skew < 0 ? -skew : skew, "cycles");
+        /* both windows hold one read of each counter, so they differ by less
+         * than the read costs if the clocks agree */
+        CHECK("timing.usb_counter_is_cpu_clock", skew > -1000 && skew < 1000,
+              "over %lu stopwatch cycles usb_GetCycleCounter advanced %lu",
+              (unsigned long)(t1 - t0), (unsigned long)(c1 - c0));
+        TIME_BEGIN(he);
+        usb_HandleEvents();
+        TIME_END(he, "handle_events_idle");
+    }
+    {
+        uint32_t t0 = usbtest_now();
+        usbtest_pump(10);
+        value = usbtest_now() - t0 - usbtest_read_cost;
+        METRIC_TOL("pump_10ms", value, "cycles", "0.03");
+        /* pump stops at the first loop pass after 10 ms of the library's counter;
+         * a pass (idle usb_HandleEvents + a 32-bit division) is ~7000 cycles */
+        CHECK("timing.pump_10ms_matches", value >= 480000 && value < 480000 + 24000,
+              "stopwatch %lu cycles for 10 ms of usb_GetCycleCounter", (unsigned long)value);
+    }
+    usbtest_sync("begin:pump_50ms");
+    usbtest_pump(50);
+    usbtest_sync("end:pump_50ms");
+    usb_Cleanup();
+    DONE();
+    return 0;
+}

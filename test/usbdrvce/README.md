@@ -36,6 +36,46 @@ python3 -m unittest discover -s harness/tests                        # harness u
 
 The exit status is 0 when every test passed or failed as expected.
 
+## Timing and metrics
+
+A test reports a measurement as `METRIC <id> <value> <unit>`. The macros for
+it are in `common/usbtest.h`:
+
+* **Stopwatch:** `usbtest_stopwatch_start()` starts it, and
+  `TIME_BEGIN(t)` … `TIME_END(t, "id")` time a block of code. The stopwatch
+  is Timer 1 counting CPU cycles, independent of the library under test (which
+  uses Timer 2), so it works before `usb_Init` too. The cost of reading it is
+  calibrated away.
+* **`METRIC(id, value, unit)`:** for fixed work, which must match the
+  baseline exactly, since emulated runs are deterministic.
+* **`METRIC_TOL(..., "0.03")`:** for windows that wait for time to pass.
+  Their phase against the counters shifts with unrelated code changes.
+* **CPU busy share:** `usbtest_sync("begin:x")` … `usbtest_sync("end:x")`
+  makes the runner report `x.cpu_busy` (permille of the window not spent
+  halted, from CEmu's halted-cycle counter) and `x.window_cycles`.
+* **Parameters:** `usbtest_param("name", default)` asks the runner for a
+  value. It comes from the scenario's `params` or from `--param name=value`.
+
+The runner writes every metric to `metrics.json` in the work directory and
+compares the metrics with `perf-baseline.json`. Each entry there has a value, a
+unit, a tolerance and a direction (`lower` or `higher` is better).
+
+* **`--perf`:** fails the run on any metric worse than its tolerance allows.
+* **`--update-baseline`:** records the current values. Check the diff before
+  committing it.
+
+The `timing` scenario checks the harness itself. To see a regression
+caught:
+
+```sh
+./run_usb_tests.py --cemu ... -k timing --perf --param slowdown_cycles=48000
+```
+
+That run must fail on `timing/work` alone.
+
+`harness/tests/check_pc_profile.py` checks CEmu's `pc-profile` (a cycle
+profile by instruction address) against a fixed loop (`profcal/`).
+
 ## Expected failures
 
 `scenarios.py` maps some test ids to an audit item: a known bug or a

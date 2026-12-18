@@ -34,9 +34,11 @@ sys.path.insert(0, os.path.join(HERE, "harness"))
 
 from cemu_usb_peer import BridgeServer, Headless  # noqa: E402
 from cemu_usb_peer.headless import HeadlessError  # noqa: E402
+import perf  # noqa: E402
 import scenarios  # noqa: E402
 
 TEST_RE = re.compile(r"^TEST (\S+) (PASS|FAIL)\s*(.*)$")
+METRIC_RE = re.compile(r"^METRIC (\S+) (-?[0-9.]+) (\S+)(?: tol=([0-9.]+))?$")
 
 
 @dataclass
@@ -50,12 +52,40 @@ class Result:
 class Context:
     """What a scenario's request handler may use."""
 
-    def __init__(self, headless: Headless, factory, verbose: bool):
+    def __init__(self, headless: Headless, factory, verbose: bool, scenario: str = "",
+                 params: Optional[Dict[str, int]] = None):
         self.h = headless
         self.factory = factory
         self.server: Optional[BridgeServer] = None
         self.verbose = verbose
         self.plugs = 0
+        self.scenario = scenario
+        self.params = params or {}
+        self.metrics: List[perf.Metric] = []
+        self.syncs: Dict[str, tuple] = {}
+
+    def stats(self) -> tuple:
+        """(cycles, halted) since power-on."""
+        kv = dict(x.split("=", 1) for x in self.h.cmd("stats").split()[2:])
+        return int(kv["cycles"]), int(kv["halted"])
+
+    def sync(self, addr: int, label: str, window: int) -> None:
+        """Between the begin and end handshakes the calculator only runs the
+        measured code, and outside them it never halts (it prints and spins),
+        so the halted cycles between the two snapshots are the window's."""
+        halted = self.stats()[1]
+        kind, _, name = label.partition(":")
+        if kind == "end" and name in self.syncs:
+            self.metrics += perf.busy_metrics(self.scenario, name, window,
+                                              halted - self.syncs.pop(name))
+        elif kind == "begin":
+            self.syncs[name] = halted
+        self.h.cmd(f"poke {addr:06X} 01")
+
+    def param(self, name: str, addr: int, default: int) -> None:
+        value = int(self.params.get(name, default))
+        self.h.cmd(f"poke {addr + 1:06X} {value & 0xFF:02X}{value >> 8 & 0xFF:02X}{value >> 16 & 0xFF:02X}")
+        self.h.cmd(f"poke {addr:06X} 01")
 
     def plug(self, factory=None) -> None:
         if factory is not None:
@@ -97,11 +127,13 @@ def make_base_state(args, workdir: str) -> str:
     return state
 
 
-def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Result]:
+def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=None) -> List[Result]:
     results: List[Result] = []
     seen: Dict[str, Result] = {}
     h = Headless(args.cemu, image=state, seed=sc.seed if sc.seed is not None else args.seed)
-    ctx = Context(h, sc.factory, args.verbose)
+    params = dict(sc.params)
+    params.update(args.params)
+    ctx = Context(h, sc.factory, args.verbose, sc.name, params)
     done = None
     start = time.time()
     try:
@@ -125,6 +157,10 @@ def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Resul
                 if m:
                     r = Result(sc.name, m.group(1), m.group(2), m.group(3))
                     seen[r.test] = r
+                elif METRIC_RE.match(line):
+                    mm = METRIC_RE.match(line)
+                    ctx.metrics.append(perf.Metric(sc.name, mm.group(1), float(mm.group(2)),
+                                                   mm.group(3), float(mm.group(4) or 0)))
                 elif line.startswith("REQ "):
                     word, _, rest = line[4:].partition(" ")
                     sc.on_request(ctx, word, rest)
@@ -168,6 +204,8 @@ def run_scenario(sc, program: str, args, state: str, workdir: str) -> List[Resul
             r.outcome = "XFAIL" if r.outcome == "FAIL" else "XPASS"
             r.detail = f"[{reason}] {r.detail}".strip()
         results.append(r)
+    if metrics_out is not None:
+        metrics_out.extend(ctx.metrics)
     if args.verbose:
         print(f"  ({time.time() - start:.1f}s wall)")
     return results
@@ -217,7 +255,15 @@ def main() -> int:
                     help="CEMU_SEED for every emulator (reproducible bus noise)")
     ap.add_argument("--workdir", default=None)
     ap.add_argument("--junit", default=None)
+    ap.add_argument("--param", action="append", default=[], metavar="NAME=VALUE",
+                    help="override a test parameter (REQ param) in every scenario")
+    ap.add_argument("--perf", action="store_true",
+                    help="fail on metrics worse than the baseline beyond its tolerance")
+    ap.add_argument("--baseline", default=os.path.join(HERE, "perf-baseline.json"))
+    ap.add_argument("--update-baseline", action="store_true",
+                    help="write this run's metrics into the baseline")
     args = ap.parse_args()
+    args.params = dict(p.split("=", 1) for p in args.param)
     if not args.rom:
         ap.error("--rom (or AUTOTESTER_ROM) is required")
 
@@ -233,12 +279,25 @@ def main() -> int:
     state = make_base_state(args, workdir)
 
     results: List[Result] = []
+    metrics: List[perf.Metric] = []
     for sc in selected:
         print(f"== {sc.name}")
-        rs = run_scenario(sc, programs[sc.program], args, state, workdir)
+        rs = run_scenario(sc, programs[sc.program], args, state, workdir, metrics)
         for r in sorted(rs, key=lambda r: r.test):
             print(f"  {r.outcome:8} {r.test}" + (f"  -- {r.detail}" if r.detail else ""))
         results.extend(rs)
+
+    if metrics:
+        perf.write(os.path.join(workdir, "metrics.json"), metrics)
+        baseline = perf.load(args.baseline)
+        print("\nmetrics:")
+        for key, verdict, detail in perf.compare(metrics, baseline):
+            print(f"  {verdict:6} {key}  {detail}")
+            if args.perf and verdict == "WORSE":
+                results.append(Result(key.split("/")[0], key, "FAIL", f"perf: {detail}"))
+        if args.update_baseline:
+            perf.save(args.baseline, metrics, baseline)
+            print(f"baseline updated: {args.baseline}")
 
     counts: Dict[str, int] = {}
     for r in results:
