@@ -74,6 +74,23 @@ int main(void) {
     CHECK("enum.reset_is_async", reset_ms < 5, "usb_ResetDevice blocked %lu ms",
           (unsigned long)reset_ms);
 
+    /* B16 on the root port: reset a device that is already enabled. */
+    {
+        usb_device_descriptor_t desc;
+        size_t length = 0;
+        clear_flags();
+        error = usb_ResetDevice(device);
+        usbtest_wait(&enabled, 1000);
+        CHECK("enum.rereset_enabled", error == USB_SUCCESS && enabled,
+              "-> %d, enabled %d, disabled %d", error, enabled, disabled);
+        /* Not re-enabled means a stale address: a request would hit B10. */
+        error = device && enabled ? usb_GetDeviceDescriptor(device, &desc, sizeof(desc), &length)
+                                  : USB_ERROR_NO_DEVICE;
+        CHECK("enum.descriptor_after_rereset", error == USB_SUCCESS && length == sizeof(desc),
+              "-> %d, %u bytes, address %u", error, (unsigned)length,
+              device ? usb_GetDeviceAddress(device) : 0);
+    }
+
     /* D9: "the address ... or 0 if disabled". */
     usb_RefDevice(device);
     clear_flags();
