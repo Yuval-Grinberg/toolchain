@@ -11,6 +11,15 @@ static unsigned role_events_in_init;
  * 5.8.1) that call found the device Idle and Wakeup interrupts pending and
  * took 2381 cycles; CEmu has neither (178 cycles). */
 static bool first_pump;
+
+/* PHY TMSR (bit 0 Unplug), OTG CSR bits 16-19 (B session end, B session
+ * valid, A session valid, A VBUS valid: is a cable powered), device group 2
+ * ISR (0x200 Idle, 0x400 Wakeup) and its mask. */
+static void usb_state(const char *when) {
+    NOTE("%s: TMSR %02x OTGCSR %06lx dev ISR2 %04x IMR2 %04x", when,
+         *(volatile uint8_t *)0xE20114, *(volatile uint32_t *)0xE20080 & 0xFFFFFF,
+         *(volatile uint16_t *)0xE2014C, *(volatile uint16_t *)0xE2013C);
+}
 static uint8_t first_pump_events[8], first_pump_len;
 
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
@@ -37,6 +46,7 @@ int main(void) {
     in_init = true;
     error = usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
     in_init = false;
+    usb_state("right after usb_Init");
     CHECK("init.returns_success", error == USB_SUCCESS, "usb_Init -> %d", error);
     CHECK("init.role_changed_during_init", role_events_in_init == 1,
           "role events during usb_Init: %u", role_events_in_init);
@@ -62,19 +72,23 @@ int main(void) {
         CHECK("init.counter_rate", diff >= 700 && diff <= 1000, "4 ms advanced counter by %u", diff);
     }
 
-    NOTE("before first HandleEvents: PHY TMSR %02x, device group 2 ISR %04x IMR %04x",
-         *(volatile uint8_t *)0xE20114, *(volatile uint16_t *)0xE2014C,
-         *(volatile uint16_t *)0xE2013C);
+    usb_state("before the first HandleEvents");
     first_pump = true;
-    CHECK("init.handle_events_idle", usb_HandleEvents() == USB_SUCCESS, "HandleEvents failed");
-    first_pump = false;
+    {
+        uint32_t t = usb_GetCycleCounter();
+        error = usb_HandleEvents();
+        t = usb_GetCycleCounter() - t;
+        first_pump = false;
+        CHECK("init.handle_events_idle", error == USB_SUCCESS, "HandleEvents failed");
+        NOTE("first HandleEvents took %lu cycles", (unsigned long)t);
+    }
     {
         char list[8 * 4 + 1] = "none";
         for (uint8_t i = 0; i < first_pump_len; i++) {
             sprintf(list + i * 3, "%02X ", first_pump_events[i]);
         }
-        NOTE("events of the first HandleEvents: %s; PHY TMSR after %02x", list,
-             *(volatile uint8_t *)0xE20114);
+        NOTE("events of the first HandleEvents: %s", list);
+        usb_state("after it");
     }
 
     /* After cleanup every API reports USB_ERROR_SYSTEM (usbInited != 1). */
@@ -95,8 +109,16 @@ int main(void) {
 
     /* A NULL callback is accepted (undocumented). */
     error = usb_Init(NULL, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
-    CHECK("init.null_callback", error == USB_SUCCESS && usb_HandleEvents() == USB_SUCCESS,
-          "usb_Init(NULL) -> %d", error);
+    usb_state("usb_Init(NULL), before HandleEvents");
+    {
+        uint32_t t = usb_GetCycleCounter();
+        usb_error_t pump = usb_HandleEvents();
+        t = usb_GetCycleCounter() - t;
+        CHECK("init.null_callback", error == USB_SUCCESS && pump == USB_SUCCESS,
+              "usb_Init(NULL) -> %d", error);
+        NOTE("its first HandleEvents took %lu cycles", (unsigned long)t);
+    }
+    usb_state("after it");
     usb_Cleanup();
 
     /* D17: enabling the timer 3 interrupt makes calls fail with USB_ERROR_SYSTEM. */
