@@ -63,6 +63,7 @@ class Context:
         self.params = params or {}
         self.metrics: List[perf.Metric] = []
         self.syncs: Dict[str, tuple] = {}
+        self.done: Optional[str] = None
 
     def stats(self) -> tuple:
         """(cycles, halted) since power-on."""
@@ -127,6 +128,34 @@ def make_base_state(args, workdir: str) -> str:
     return state
 
 
+def _collect(sc, ctx, h: Headless, args, seen: Dict[str, Result], consumed: int) -> int:
+    """Run one launch of the program until DONE or the timeout. Sets ctx.done."""
+    ctx.done = None
+    emulated = 0
+    while emulated < sc.timeout_ms and ctx.done is None:
+        h.run(sc.slice_ms)
+        emulated += sc.slice_ms
+        lines = h.debug_lines()
+        for line in lines[consumed:]:
+            if args.verbose:
+                print(f"    | {line}")
+            m = TEST_RE.match(line)
+            if m:
+                r = Result(sc.name, m.group(1), m.group(2), m.group(3))
+                seen[r.test] = r
+            elif METRIC_RE.match(line):
+                mm = METRIC_RE.match(line)
+                ctx.metrics.append(perf.Metric(sc.name, mm.group(1), float(mm.group(2)),
+                                               mm.group(3), float(mm.group(4) or 0)))
+            elif line.startswith("REQ "):
+                word, _, rest = line[4:].partition(" ")
+                sc.on_request(ctx, word, rest)
+            elif line.startswith("DONE"):
+                ctx.done = line
+        consumed = len(lines)
+    return consumed
+
+
 def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=None) -> List[Result]:
     results: List[Result] = []
     seen: Dict[str, Result] = {}
@@ -135,39 +164,30 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
     params.update(args.params)
     ctx = Context(h, sc.factory, args.verbose, sc.name, params)
     ctx.factories = sc.factories
+    ctx.workdir = workdir
     done = None
     start = time.time()
     try:
         h.send(program)
         h.run(300)
         name = os.path.splitext(os.path.basename(program))[0]
-        launch(h, name)
-        if sc.plug_at_start:
-            h.run(sc.plug_delay_ms)
-            ctx.plug()
         consumed = 0
-        emulated = 0
-        while emulated < sc.timeout_ms and done is None:
-            h.run(sc.slice_ms)
-            emulated += sc.slice_ms
-            lines = h.debug_lines()
-            for line in lines[consumed:]:
-                if args.verbose:
-                    print(f"    | {line}")
-                m = TEST_RE.match(line)
-                if m:
-                    r = Result(sc.name, m.group(1), m.group(2), m.group(3))
-                    seen[r.test] = r
-                elif METRIC_RE.match(line):
-                    mm = METRIC_RE.match(line)
-                    ctx.metrics.append(perf.Metric(sc.name, mm.group(1), float(mm.group(2)),
-                                                   mm.group(3), float(mm.group(4) or 0)))
-                elif line.startswith("REQ "):
-                    word, _, rest = line[4:].partition(" ")
-                    sc.on_request(ctx, word, rest)
-                elif line.startswith("DONE"):
-                    done = line
-            consumed = len(lines)
+        for run in range(sc.runs):
+            if run:
+                # Between runs the program has exited; the hook acts on the
+                # calculator (for example, sends a file over the OS link).
+                sc.between_runs(ctx, run)
+            ctx.params["run"] = run
+            done = None
+            consumed = len(h.debug_lines())
+            launch(h, name)
+            if sc.plug_at_start:
+                h.run(sc.plug_delay_ms)
+                ctx.plug()
+            consumed = _collect(sc, ctx, h, args, seen, consumed)
+            done = ctx.done
+            if done is None:
+                break
         if done is None:
             shot = os.path.join(workdir, f"{sc.name}-timeout.bmp")
             h.cmd(f"screenshot {shot}", check=False)

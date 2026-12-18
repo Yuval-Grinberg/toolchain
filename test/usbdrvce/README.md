@@ -91,6 +91,12 @@ mismatch between the docs and the code. Those tests are reported as `XFAIL`.
 A fix removes its entry, and from then on the test must pass. An expected
 failure that unexpectedly passes is reported as `XPASS` and fails the run.
 
+A scenario can launch its program more than once (`runs`). The program reads
+the launch index as parameter `run`, and `between_runs(ctx, run)` acts on the
+calculator in between. The `os-*` scenarios use this to send a file over the
+OS's own link after the program has called `usb_Cleanup` and exited, and the
+second launch checks that it arrived.
+
 A scenario that is expected to hang (the program never reports `DONE`) maps
 `<scenario>` to its audit item, as `dev-halt` does for B17. Give such a test
 its own scenario, so the hang does not hide other results.

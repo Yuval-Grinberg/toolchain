@@ -6,6 +6,7 @@ then has to pass.
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
@@ -32,6 +33,10 @@ class Scenario:
     seed: Optional[int] = None  # override the runner's CEMU_SEED
     params: Dict[str, int] = field(default_factory=dict)  # answers to REQ param
     factories: Dict[str, Callable[[], object]] = field(default_factory=dict)  # REQ plug <name>
+    # Launch the program this many times; param "run" is the launch index.
+    # between_runs(ctx, run) is called after each DONE, before the next launch.
+    runs: int = 1
+    between_runs: Optional[Callable] = None
 
     def on_request(self, ctx, word: str, arg: str) -> None:
         handler = REQUESTS.get(word)
@@ -159,6 +164,16 @@ def _dev_halt_script(host):
                                        f"{status} {st_in} {data!r}")
 
 
+def _os_device_script(host):
+    """os-device: enumerate and configure the calculator, nothing more."""
+    r = host.results
+    device, config = yield from host.enumerate(address=7)
+    r["host.enumerated"] = (device is not None and config is not None,
+                            host.results.get("enumerate"))
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == TransferStatus.COMPLETED, status)
+
+
 def _dev_post_check(ctx):
     host = ctx.model
     if not isinstance(host, Host):
@@ -248,6 +263,32 @@ def _bulk_post_check(ctx):
     yield ("bulk.peer_got_each_byte_once", "PASS" if sum(map(len, after)) == 0x5100 else "FAIL",
            f"after the fault the peer accepted {sum(map(len, after))} bytes in "
            f"{[len(c) for c in after]} for a 0x5100-byte transfer")
+
+
+OS_LINK_TEXT = b"usbdrvce os link"  # os/src/main.c checks these bytes
+
+
+def make_8xv(name: str, data: bytes, archived: bool = False) -> bytes:
+    """A TI-83 Premium CE / TI-84 Plus CE AppVar file (.8xv)."""
+    body = len(data).to_bytes(2, "little") + data
+    entry = (b"\x0d\x00" + len(body).to_bytes(2, "little") + b"\x15" +
+             name.encode("ascii").ljust(8, b"\0") + b"\x00" + (b"\x80" if archived else b"\x00") +
+             len(body).to_bytes(2, "little") + body)
+    header = b"**TI83F*\x1a\x0a\x00" + b"usbdrvce test".ljust(42, b"\0")
+    return header + len(entry).to_bytes(2, "little") + entry + \
+        (sum(entry) & 0xFFFF).to_bytes(2, "little")
+
+
+def _send_link_file(ctx, run):
+    """Between the os scenario's runs: unplug the peer and send UOSLINK
+    over the OS link. The second run checks that it arrived."""
+    ctx.h.usb("disconnect", check=False)
+    ctx.h.run(500)
+    path = os.path.join(ctx.workdir, f"{ctx.scenario}-UOSLINK.8xv")
+    with open(path, "wb") as f:
+        f.write(make_8xv("UOSLINK", OS_LINK_TEXT))
+    ctx.h.send(path)
+    ctx.h.run(3000)
 
 
 ALL: List[Scenario] = [
@@ -393,6 +434,37 @@ ALL: List[Scenario] = [
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },
         timeout_ms=30000,
+    ),
+    Scenario(
+        # R5: the OS link works after usb_Init/usb_Cleanup with nothing attached.
+        name="os-idle",
+        program="os",
+        params={"mode": 0},
+        runs=2,
+        between_runs=_send_link_file,
+        expected=["os.init", "os.link_after_cleanup"],
+    ),
+    Scenario(
+        # R5: ... and after a host-role session with a device enumerated.
+        name="os-host",
+        program="os",
+        factory=lambda: LoopbackDevice(),
+        params={"mode": 1},
+        runs=2,
+        between_runs=_send_link_file,
+        expected=["os.init", "os.device_enabled", "os.host_echo", "os.link_after_cleanup"],
+    ),
+    Scenario(
+        # R5: ... and after a device-role session (the OS link is device role too).
+        name="os-device",
+        program="os",
+        factory=lambda: Host(_os_device_script),
+        params={"mode": 2},
+        runs=2,
+        between_runs=_send_link_file,
+        expected=["os.init", "os.device_configured", "host.enumerated",
+                  "host.set_configuration", "os.link_after_cleanup"],
+        post_check=_dev_post_check,
     ),
     Scenario(
         name="dev",
