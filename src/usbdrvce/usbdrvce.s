@@ -2549,7 +2549,8 @@ _PowerVbusForRole:
 	bit_mask	ROLE_DEVICE, a
 	jr	nz, _PowerVbusForRole.unpower
 _PowerVbusForRole.power:
-	call	0x021B70
+	; Prepare the VBUS supply, then request VBUS, as the OS does (B7).
+	call	ti.usb_EnableVbusSupply
 	res	ti.bUsbABusDrop, (hl)
 	set	ti.bUsbABusReq, (hl)
 	ld	l, ti.usbSts+1
@@ -2578,7 +2579,7 @@ _PowerVbusForRole.unpower:
 	pop	hl
 	set	ti.bUsbABusDrop, (hl)
 	res	ti.bUsbABusReq, (hl)
-	jp	0x021C68
+	jp	ti.usb_DisableVbusSupply	; after dropping VBUS, as the OS does
 
 ;-------------------------------------------------------------------------------
 _DefaultHandler:

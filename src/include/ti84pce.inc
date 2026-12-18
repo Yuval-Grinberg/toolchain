@@ -1712,7 +1712,12 @@
 .equ ti.DrawSprite16bpp,           0x0021B64
 ;                          equ     0021B68h
 ;                          equ     0021B6Ch
-;                          equ     0021B70h
+; 0021B70h and 0021C68h: TI's names are unknown; these names say what the
+; code does (read from boot 5.1.5 / OS 5.3.0). The OS uses the same sequences
+; around its own VBUS control in the OTG register (ti.usbOtgCsr).
+; usb_EnableVbusSupply calls boot 0003C0h then 0003C8h (control-port GPIO
+; bits); the OS then clears bUsbABusDrop to power VBUS. ix and iy are kept.
+.equ ti.usb_EnableVbusSupply,      0x0021B70
 ;                          equ     0021B74h
 ;                          equ     0021B78h
 ;                          equ     0021B7Ch
@@ -1774,7 +1779,9 @@
 ;                          equ     0021C5Ch
 ;                          equ     0021C60h
 ;                          equ     0021C64h
-;                          equ     0021C68h
+;  usb_DisableVbusSupply calls boot 0003C4h, then 0003BCh with argument 1;
+; the OS calls it after dropping VBUS (bUsbABusDrop). ix and iy are kept.
+.equ ti.usb_DisableVbusSupply,     0x0021C68
 .equ ti.BitGrfFuncM,               0x0021C6C
 ;;_ret                     equ 0021C70h
 .equ ti.GetScrollPxlAmount,        0x0021C74
