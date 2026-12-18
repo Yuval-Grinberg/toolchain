@@ -1239,6 +1239,11 @@ usb_ResetDevice.enable:
 	ld	a, (ix+9)
 	or	a, a
 	jp	nz, usb_ResetDevice.abort
+	; SET_ADDRESS recovery: the device may ignore its new address for 2 ms
+	; after the status stage (USB 2.0 9.2.6.3), so wait before ENABLED lets
+	; the application send to it.
+	ld	a, 1 ; WARNING: This assumes flash wait states port is 3, to get at least 10ms (>= 2ms per spec)!
+	call	ti.DelayTenTimesAms
 	ld	iy, (ix+15)
 	ld	a, (iy + reset.setup.wValue+0)
 	ld	iy, (ix+6)

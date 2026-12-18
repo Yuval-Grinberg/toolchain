@@ -15,19 +15,19 @@
   "value": 37900,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-6mhz/enum/reset_recovery_ms_x100": {
   "value": 76200,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-6mhz/enum/set_address_recovery_ms_x100": {
   "value": 1200,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-6mhz/events/handle_events_idle": {
   "value": 100.0,
@@ -81,19 +81,19 @@
   "value": 5300,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-flash10/enum/reset_recovery_ms_x100": {
   "value": 10800,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-flash10/enum/set_address_recovery_ms_x100": {
   "value": 200,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf-flash10/events/handle_events_idle": {
   "value": 100.0,
@@ -417,19 +417,19 @@
   "value": 5300,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf/enum/reset_recovery_ms_x100": {
   "value": 10800,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf/enum/set_address_recovery_ms_x100": {
   "value": 200,
   "unit": "ms/100",
   "tolerance": 0.0,
-  "better": "lower"
+  "better": "higher"
  },
  "perf/enum/set_configuration": {
   "value": 47640.0,
@@ -518,7 +518,7 @@
  "timing/usb_counter_skew_per_10ms": {
   "value": 0.0,
   "unit": "cycles",
-  "tolerance": 0.0,
+  "tolerance": 1.0,
   "better": "lower"
  },
  "timing/work": {

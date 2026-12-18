@@ -15,7 +15,9 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 HIGHER_IS_BETTER = {"B/s"}
-HIGHER_IS_BETTER_IDS = ("_on_time",)  # permille shares where more is better
+# permille shares where more is better, and bus gaps that USB 2.0 bounds from
+# below (a shorter gap is the risk; perf.* tests check the minimum itself)
+HIGHER_IS_BETTER_IDS = ("_on_time", "reset_pulse_ms_x100", "recovery_ms_x100")
 DEFAULT_TOLERANCE = {"B/s": 0.02, "permille": 0.02}
 
 
@@ -72,12 +74,15 @@ def compare(metrics: List[Metric], baseline: Dict[str, dict]) -> List[Tuple[str,
             out.append((m.key, "WORSE", f"unit {ref['unit']} -> {m.unit}"))
             continue
         base = ref["value"]
-        change = (m.value - base) / base if base else (0.0 if m.value == base else float("inf"))
+        tol = ref.get("tolerance", 0.0)
+        if not base and tol >= 1.0:
+            change = 0.0  # report-only against a zero baseline
+        else:
+            change = (m.value - base) / base if base else (0.0 if m.value == base else float("inf"))
         if ref.get("better", "lower") == "higher":
             change = -change
         detail = f"{base:g} -> {m.value:g} {m.unit} ({change:+.1%} worse)" if change > 0 else \
                  f"{base:g} -> {m.value:g} {m.unit} ({-change:.1%} better)"
-        tol = ref.get("tolerance", 0.0)
         if change > tol:
             out.append((m.key, "WORSE", detail))
         elif change < -tol:

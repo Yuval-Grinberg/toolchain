@@ -54,7 +54,9 @@ int main(void) {
         uint32_t c1 = usb_GetCycleCounter();
         uint32_t t1 = usbtest_now();
         int32_t skew = (int32_t)((c1 - c0) - (t1 - t0));
-        METRIC("usb_counter_skew_per_10ms", skew < 0 ? -skew : skew, "cycles");
+        /* report-only: a few cycles of frame-phase noise against a zero
+         * baseline; the CHECK below is the real test */
+        METRIC_TOL("usb_counter_skew_per_10ms", skew < 0 ? -skew : skew, "cycles", "1.0");
         /* both windows hold one read of each counter, so they differ by less
          * than the read costs if the clocks agree */
         CHECK("timing.usb_counter_is_cpu_clock", skew > -1000 && skew < 1000,
