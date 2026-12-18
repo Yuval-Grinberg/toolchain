@@ -254,7 +254,8 @@ def main() -> int:
     ap.add_argument("--rom", default=os.environ.get("AUTOTESTER_ROM"))
     ap.add_argument("--clibs", default=os.path.join(HERE, "..", "..", "clibs.8xg"))
     ap.add_argument("--build", action="store_true", help="build test programs first")
-    ap.add_argument("-k", dest="select", help="run scenarios whose name contains this")
+    ap.add_argument("-k", dest="select", action="append", default=[],
+                    help="run scenarios whose name contains this (repeatable)")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--trace", action="store_true", help="write peer traces to the work dir")
     ap.add_argument("--seed", type=int, default=1,
@@ -275,7 +276,8 @@ def main() -> int:
 
     workdir = args.workdir or tempfile.mkdtemp(prefix="usbdrvce-tests-")
     os.makedirs(workdir, exist_ok=True)
-    selected = [s for s in scenarios.ALL if not args.select or args.select in s.name]
+    selected = [s for s in scenarios.ALL
+                if not args.select or any(k in s.name for k in args.select)]
     programs: Dict[str, str] = {}
     for sc in selected:
         pdir = os.path.join(HERE, sc.program)
