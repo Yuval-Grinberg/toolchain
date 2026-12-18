@@ -3439,6 +3439,59 @@ _ParseInterfaceDescriptors.enter:
 	ret
 
 ;-------------------------------------------------------------------------------
+; Waits for the device-role DMA just started to finish (B6).
+; It gives up, as Linux's fotg210-udc does, on a DMA error or a bus reset (the
+; host abandoned the transfer; the reset itself is left pending for the event
+; handler), and also after dmaTimeoutTicks steps of bits 16-23 of timer 2
+; (65 536 cycles each): a DMA that the host never drains, because it went away
+; or stopped polling, never finishes. On failure it aborts the DMA, clears its
+; FIFO and clears both DMA status bits, so a late completion cannot satisfy
+; the next wait.
+; Input:
+;  hl = any USB register in 0xE201xx
+; Output:
+;  cf = failed: a = transfer.status.bufErr (DMA error) or .xactErr (timeout
+;       or bus reset)
+;  hl = ti.mpUsbDevIsr
+;  a, bc = ?
+.equ dmaTimeoutTicks, 184	; 184 * 65 536 cycles: 250-251 ms at 48 MHz
+_WaitDma:
+	ld	l, ti.usbDevIsr-0x100
+	ld	a, (ti.mpTmr2Counter+2)
+	ld	c, a
+	ld	b, dmaTimeoutTicks
+_WaitDma.loop:
+	bit	ti.bUsbIntDevDmaFin, (hl)
+	jr	nz, _WaitDma.finished
+	bit	ti.bUsbIntDevReset, (hl)
+	ld	a, transfer.status.xactErr
+	jr	nz, _WaitDma.fail
+	ld	l, ti.usbDevIsr+1-0x100
+	bit	ti.bUsbIntDevDmaErr-8, (hl)
+	ld	l, ti.usbDevIsr-0x100
+	ld	a, transfer.status.bufErr
+	jr	nz, _WaitDma.fail
+	ld	a, (ti.mpTmr2Counter+2)
+	cp	a, c
+	jr	z, _WaitDma.loop
+	ld	c, a
+	djnz	_WaitDma.loop
+	ld	a, transfer.status.xactErr
+_WaitDma.fail:
+	ld	l, ti.usbDmaCtrl-0x100
+	ld	(hl), ti.bmUsbDmaAbort | ti.bmUsbDmaClrFifo
+	ld	l, ti.usbDevIsr+1-0x100
+	ld	(hl), ti.bmUsbIntDevDmaErr >> 8
+	dec	l
+	ld	(hl), ti.bmUsbIntDevDmaFin
+	scf
+	ret
+_WaitDma.finished:
+	ld	(hl), ti.bmUsbIntDevDmaFin
+	or	a, a
+	ret
+
+;-------------------------------------------------------------------------------
 ; Input:
 ;  a = endpoint
 ;  bc = ? | bytes or ? shl 16
@@ -3511,22 +3564,18 @@ _ExecuteDma.flush:
 	ld	(hl), a
 	inc	a	;ti.bmUsbDmaStart
 	ld	(hl), a
-_ExecuteDma.waitDma:
 	ld	a, (hl)
-	ld	l, ti.usbDevIsr-0x100
-	bit	ti.bUsbIntDevDmaFin, (hl)
-	jr	nz, _ExecuteDma.dmaFinished
-	inc	l
-	bit	ti.bUsbIntDevDmaErr-8, (hl)
-	jr	z, _ExecuteDma.waitDma
-	ld	a, (iy + transfer.status)
+	call	_WaitDma
+	jr	nc, _ExecuteDma.finishZlp
+	or	a, (iy + transfer.status)	; bufErr or xactErr
 	and	a, ~ transfer.status.active
-	or	a, transfer.status.halted | transfer.status.bufErr
+	or	a, transfer.status.halted
 	ld	(iy + transfer.status), a
-	ld	(hl), ti.bmUsbIntDevDmaErr >> 8
-	dec	l
-_ExecuteDma.dmaFinished:
-	ld	(hl), ti.bmUsbIntDevDmaFin
+	; No error retries left, as in EHCI: otherwise _RetireTransfers reports
+	; the halt as USB_TRANSFER_STALLED too, and nothing stalled.
+	ld	a, (iy + transfer.type)
+	and	a, ~ transfer.type.cerr
+	ld	(iy + transfer.type), a
 _ExecuteDma.finishZlp:
 	pop	bc
 	ld	a, e
@@ -4239,15 +4288,15 @@ _HandleCxSetupInt.min:
 	ld	(hl), de
 	dec	l	;ti.usbDmaCtrl-$100
 	set	ti.bUsbDmaStart, (hl)
-	ld	l, ti.usbDevIsr-0x100
-_HandleCxSetupInt.wait:
-	bit	ti.bUsbIntDevDmaFin, (hl)
-	jr	z, _HandleCxSetupInt.wait
-	ld	(hl), ti.bmUsbIntDevDmaFin
-	xor	a, a
+	call	_WaitDma
 	ld	l, ti.usbDmaFifo-0x100
-	ld	(hl), a
-	jp	_HandleCxSetupInt.handled
+	ld	(hl), ti.bmUsbDmaNoFifo
+	jp	nc, _HandleCxSetupInt.handled
+	; The data stage failed: drop what is left in the FIFO, then STALL, so
+	; the host sees an error instead of a short descriptor.
+	ld	l, ti.usbCxFifo-0x100
+	set	ti.bCxFifoClr, (hl)
+	jp	_HandleCxSetupInt.unhandled
 ; Input:
 ;  e = endpoint address
 ; Output:

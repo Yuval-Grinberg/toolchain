@@ -196,6 +196,11 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
             shot = os.path.join(workdir, f"{sc.name}-timeout.bmp")
             h.cmd(f"screenshot {shot}", check=False)
             regs = h.cmd("regs", check=False)
+            pc = re.search(r"pc=([0-9A-F]{6})", regs)
+            import libprofile
+            where = libprofile.locate(h, int(pc.group(1), 16)) if pc else ""
+            if where:
+                regs += f" (pc in usbdrvce: {where})"
             results.append(Result(sc.name, "<scenario>", "TIMEOUT",
                                   f"no DONE after {sc.timeout_ms} ms; {regs}; screenshot {shot}"))
         if ctx.server and ctx.server.errors:

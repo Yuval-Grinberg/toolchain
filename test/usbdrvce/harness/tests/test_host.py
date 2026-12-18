@@ -125,6 +125,27 @@ class HostTest(unittest.TestCase):
         self.assertEqual((reply.type, reply.length), (EventType.TRANSFER_RESPONSE, 0))
         self.assertEqual(len(self.host.unexpected), 1)
 
+    def test_dma_faults(self):
+        def script(host):
+            host.dma_faults[0] = ["drop", "error"]
+            host.results["drop"] = yield from host.control(0x80, 6, 0x200, 0, 9)
+            host.results["error"] = yield from host.control(0x80, 6, 0x200, 0, 9)
+        self.start(script)
+        self.host.handle(timer())  # SETUP
+        reply = self.host.handle(dma(0, 1, bytes(9)))
+        self.assertNotEqual(reply.type, EventType.TRANSFER_RESPONSE)  # dropped
+        self.host.handle(timer())
+        self.host.handle(ep0_response(TransferStatus.STALLED))
+        self.assertEqual(self.host.results["drop"], (TransferStatus.STALLED, None))
+        self.host.handle(timer())  # SETUP
+        reply = self.host.handle(dma(0, 1, bytes(9)))
+        self.assertEqual((reply.type, reply.status, reply.length),
+                         (EventType.TRANSFER_RESPONSE, TransferStatus.ERRORED, 9))
+        self.host.handle(ep0_response(TransferStatus.STALLED))
+        self.assertEqual([f for f, _, _ in self.host.fault_log], ["drop", "error"])
+        self.assertEqual(self.host.dma_faults[0], [])
+        self.assertEqual(self.host.unexpected, [])
+
     def test_bulk_out_full_packet_zlp_only_when_asked(self):
         def script(host, zlp):
             host.results["r"] = yield from host.bulk_out(2, bytes(64), zlp=zlp)

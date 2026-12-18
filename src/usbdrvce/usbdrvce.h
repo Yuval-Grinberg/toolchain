@@ -166,6 +166,10 @@ typedef enum usb_transfer_status {
    * This is caused by multiple consecutive usb bus errors.  It is reasonable
    * in this case to keep retrying the transfer until some timeout condition
    * occurs.
+   * @note In the device role, it also means that the host did not take or
+   * give the data of a DMA within about 250 ms, or reset the bus during
+   * it.  The calculator waits for a DMA with interrupts disabled, so it does
+   * not respond for that long.
    */
   USB_TRANSFER_ERROR      = 1 << 3,
   /**
@@ -179,6 +183,7 @@ typedef enum usb_transfer_status {
    * the data.
    * @note This probably means that non-default cpu speed or lcd parameters are
    * in effect.
+   * @note In the device role, this is also how a DMA error is reported.
    */
   USB_TRANSFER_BUS_ERROR  = 1 << 5,
   /**

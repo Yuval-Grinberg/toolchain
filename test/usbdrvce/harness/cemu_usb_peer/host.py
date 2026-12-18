@@ -54,6 +54,10 @@ class Host(Peer):
         self.flags: dict = {}  # set by scenario requests, read by the script
         self.unexpected: List[str] = []
         self.in_queue: dict = {}  # endpoint -> IN packets that arrived before bulk_in
+        # endpoint -> faults for its next device DMAs, in order: "drop" (never
+        # answer it) or "error" (answer with ERRORED). See wait().
+        self.dma_faults: dict = {}
+        self.fault_log: List[Tuple[str, int, int]] = []  # (fault, ms, endpoint)
         self.error: Optional[str] = None
 
     # -- event plumbing ---------------------------------------------------------
@@ -102,11 +106,13 @@ class Host(Peer):
     def _is_dma(ev: Event) -> bool:
         return ev is not None and ev.type == EventType.TRANSFER_REQUEST and ev.buffer is not None
 
-    def _dma_reply(self, ev: Event, data: Optional[bytes] = None) -> Event:
+    def _dma_reply(self, ev: Event, data: Optional[bytes] = None,
+                   status: TransferStatus = TransferStatus.COMPLETED) -> Event:
         """Accept a device DMA: IN data (data None) or supply OUT data."""
-        if ev.direction:
-            return self._xfer(EventType.TRANSFER_RESPONSE, ev.endpoint, ev.xfer_type, 1,
-                              ev.length, address=ev.address, mps=ev.max_pkt_size)
+        if ev.direction or status != TransferStatus.COMPLETED:
+            return self._xfer(EventType.TRANSFER_RESPONSE, ev.endpoint, ev.xfer_type,
+                              ev.direction, ev.length, address=ev.address,
+                              status=status, mps=ev.max_pkt_size)
         data = bytes(data or b"")[:ev.length]
         return self._xfer(EventType.TRANSFER_RESPONSE, ev.endpoint, ev.xfer_type, 0,
                           len(data), buffer=data.ljust(ev.length, b"\0")[:ev.length] if data
@@ -124,6 +130,15 @@ class Host(Peer):
         deadline = self.ms + timeout_ms
         ev = first if first is not None else (yield None)
         while True:
+            faults = self.dma_faults.get(ev.endpoint) if self._is_dma(ev) else None
+            if faults:
+                fault = faults.pop(0)
+                self.fault_log.append((fault, self.ms, ev.endpoint))
+                if fault == "drop":
+                    ev = yield None
+                else:
+                    ev = yield self._dma_reply(ev, status=TransferStatus.ERRORED)
+                continue
             if ev is not None and match(ev):
                 return ev
             if self._is_dma(ev):

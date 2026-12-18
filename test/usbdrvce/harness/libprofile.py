@@ -60,6 +60,32 @@ def _peek(h, addr: int, count: int) -> bytes:
     return bytes(data)
 
 
+def locate(h, pc: int, obj: str = OBJECT) -> str:
+    """Name the library symbol at pc, as "symbol+offset", or "" if pc is not
+    in usbdrvce. The library runs relocated in RAM, so its base is unknown
+    after a hang: this looks for the bytes around pc in the object's .text,
+    trying windows that avoid relocated addresses."""
+    try:
+        text = text_bytes(obj)
+        ram = _peek(h, max(pc - 16, 0), 48)
+    except Exception:  # pragma: no cover - diagnostics only
+        return ""
+    at = pc - max(pc - 16, 0)
+    for length in (12, 8, 6):
+        for start in range(at - length + 1, at + 1):
+            window = ram[start:start + length]
+            hits = [i for i in range(len(text) - length + 1) if text[i:i + length] == window]
+            if len(hits) == 1:
+                offset = hits[0] + at - start
+                name, sym = "", 0
+                for a, n in symbols(obj):
+                    if a > offset:
+                        break
+                    name, sym = n, a
+                return f"{name}+{offset - sym:#x}" if name else ""
+    return "not found; bytes at pc-16: " + ram.hex()
+
+
 def find_base(h, stub: int, export: str = "usb_Init", obj: str = OBJECT) -> Tuple[int, float]:
     """(base of .text in RAM, fraction of bytes matching the object)."""
     addr = stub

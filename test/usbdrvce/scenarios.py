@@ -15,6 +15,7 @@ from cemu_usb_peer.cdc import CdcAcmDevice
 from cemu_usb_peer.device import (Fault, InterruptDevice, LoopbackDevice, VendorTestDevice,
                                   device_descriptor)
 from cemu_usb_peer.host import Host
+from cemu_usb_peer.protocol import Event, EventType
 from cemu_usb_peer.msd import MsdDevice
 from cemu_usb_peer.hub import Hub
 from cemu_usb_peer.protocol import TransferStatus
@@ -183,6 +184,70 @@ def _dev_halt_script(host):
     st_in, data = yield from host.bulk_in(1, 5, timeout_ms=1000)
     r["host.bulk_after_clear_halt"] = (status == done and data == b"after",
                                        f"{status} {st_in} {data!r}")
+
+
+def _dev_dma_script(host):
+    """Host side of T-dev-dma (B6); see dev-dma/src/main.c."""
+    r = host.results
+    done, stalled = TransferStatus.COMPLETED, TransferStatus.STALLED
+    device, config = yield from host.enumerate(address=6)
+    r["host.enumerated"] = (device is not None and config is not None,
+                            host.results.get("enumerate"))
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == done, status)
+
+    # The control data stage (the library's own GET_DESCRIPTOR answer).
+    def descriptor_ok():
+        status, data = yield from host.get_descriptor(1, length=18)
+        return status == done and len(data or b"") == 18, f"{status} {data!r}"
+    host.dma_faults[0] = ["error"]
+    status, data = yield from host.control(0x80, 0x06, 0x200, 0, 255, timeout_ms=1000)
+    r["host.cx_dma_error_stalls"] = (status == stalled, f"{status} {data!r}")
+    r["host.cx_after_dma_error"] = yield from descriptor_ok()
+    host.dma_faults[0] = ["drop"]
+    status, data = yield from host.control(0x80, 0x06, 0x200, 0, 255, timeout_ms=1000)
+    took = host.ms - host.fault_log[-1][1] if host.fault_log else None
+    r["host.cx_dma_timeout_stalls"] = (status == stalled and took is not None and
+                                       240 <= took <= 300,
+                                       f"{status} {data!r} after {took} ms (expected ~250)")
+    r["host.cx_after_dma_timeout"] = yield from descriptor_ok()
+
+    # Bulk IN through _ExecuteDma; the device checks these (dev.bulk_*).
+    acks = []
+    for case, fault in ((1, "drop"), (2, "error"), (3, None)):
+        if fault:
+            host.dma_faults[1] = [fault]
+        status, _ = yield from host.control(0x40, 0x03, case, 0, 0)
+        acks.append(status)
+        if fault:
+            yield from host.sleep(400)
+        else:
+            st, data = yield from host.bulk_in(1, 8, timeout_ms=1000)
+            r["host.bulk_after_dma_faults"] = (st == done and data == b"DMA-OK!\n",
+                                               f"{st} {data!r}")
+    r["host.commands_acked"] = (acks == [done] * 3, acks)
+
+    # A bus reset ends the wait for a DMA at once.
+    host.dma_faults[1] = ["drop"]
+    logged = len(host.fault_log)
+    yield from host.control(0x40, 0x03, 4, 0, 0)
+    seen = yield from host.wait(lambda ev: len(host.fault_log) > logged, 200)
+    yield from host.sleep(20)
+    yield from host.tick()
+    yield Event(type=EventType.RESET)
+    device, config = yield from host.enumerate(address=7)
+    status = None
+    if device is not None:
+        status = yield from host.set_configuration(1)
+    r["host.enumerated_after_reset_during_dma"] = (
+        len(host.fault_log) > logged and device is not None and status == done,
+        f"drop seen {len(host.fault_log) > logged}, {host.results.get('enumerate')}, {status}")
+    yield from host.sleep(50)
+    yield from host.control(0x40, 0x03, 5, 0, 0)
+    r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
+    r["host.faults_applied"] = ([f for f, _, _ in host.fault_log] ==
+                                ["error", "drop", "drop", "error", "drop"],
+                                host.fault_log)
 
 
 def _os_device_script(host):
@@ -731,6 +796,22 @@ ALL: List[Scenario] = [
             "host.get_interface": "D23",
             "host.set_interface_alt0": "D23",
         },
+        timeout_ms=30000,
+    ),
+    Scenario(
+        # B6: device-role DMA that the host never drains, or that fails.
+        name="dev-dma",
+        program="dev-dma",
+        factory=lambda: Host(_dev_dma_script),
+        expected=["dev.init", "dev.configured", "dev.bulk_dma_timeout", "dev.bulk_dma_error",
+                  "dev.bulk_after_dma_faults", "dev.bulk_dma_reset_ends_wait",
+                  "dev.configured_after_reset",
+                  "host.enumerated", "host.set_configuration", "host.cx_dma_error_stalls",
+                  "host.cx_after_dma_error", "host.cx_dma_timeout_stalls",
+                  "host.cx_after_dma_timeout", "host.bulk_after_dma_faults",
+                  "host.commands_acked", "host.enumerated_after_reset_during_dma",
+                  "host.no_unexpected_dma", "host.faults_applied"],
+        post_check=_dev_post_check,
         timeout_ms=30000,
     ),
     Scenario(
