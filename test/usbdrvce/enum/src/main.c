@@ -122,6 +122,29 @@ int main(void) {
          device ? usb_GetDeviceAddress(device) : 0);
     CHECK("enum.replug_140_times", ok == REPLUGS, "only %u of %u re-plugs enumerated", ok, REPLUGS);
 
+    /* A failed SET_ADDRESS gives back the address it reserved (B1). After the
+     * unplug the current address is free again, so the next enumeration that
+     * succeeds must get it back. */
+    {
+        uint8_t before = device ? usb_GetDeviceAddress(device) : 0, after;
+        clear_flags();
+        REQUEST("unplug");
+        usbtest_wait(&disconnected, 500);
+        clear_flags();
+        REQUEST_ARG("plug", "%s", "stall_set_address");
+        usbtest_wait(&enabled, 1500);
+        CHECK("enum.set_address_stall_not_enabled", !enabled, "ENABLED despite the STALL");
+        REQUEST("unplug");
+        usbtest_wait(&disconnected, 500);
+        clear_flags();
+        REQUEST_ARG("plug", "%s", "loopback");
+        usbtest_wait(&enabled, 2000);
+        after = enabled && device ? usb_GetDeviceAddress(device) : 0;
+        NOTE("address before %u, after a failed SET_ADDRESS %u", before, after);
+        CHECK("enum.address_released_after_failed_set_address", enabled && after == before,
+              "address %u, expected %u again", after, before);
+    }
+
     usb_Cleanup();
     DONE();
     return 0;

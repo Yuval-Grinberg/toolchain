@@ -64,6 +64,15 @@ def _replug(ctx, arg):
     ctx.plug()
 
 
+def _stall_set_address():
+    """LoopbackDevice that STALLs the status stage of its first SET_ADDRESS, so
+    enumeration fails after the host reserved an address."""
+    d = LoopbackDevice()
+    d.faults.append(Fault("stall", lambda ev: ev.xfer_type == TransferType.CONTROL
+                          and d.setup is not None and d.setup[1] == 0x05))
+    return d
+
+
 def _child(port):
     """Loopback device that identifies its hub port through idProduct."""
     return LoopbackDevice(device_desc=device_descriptor(pid=0x1000 + port))
@@ -482,18 +491,17 @@ ALL: List[Scenario] = [
         name="enum",
         program="enum",
         factory=lambda: LoopbackDevice(),
+        factories={"loopback": lambda: LoopbackDevice(),
+                   "stall_set_address": _stall_set_address},
         timeout_ms=120000,
         expected=["enum.enabled", "enum.address_assigned", "enum.speed_full",
                   "enum.root_hub_parent", "enum.reset_is_async", "enum.rereset_enabled",
                   "enum.descriptor_after_rereset", "enum.disable_root_child",
                   "enum.disabled_event", "enum.address_zero_after_disable",
-                  "enum.replug_140_times"],
+                  "enum.replug_140_times", "enum.set_address_stall_not_enabled",
+                  "enum.address_released_after_failed_set_address"],
         xfail={
             "enum.reset_is_async": "D10",
-            "enum.rereset_enabled": "B16 (root port: D9, the address survives the disable)",
-            "enum.descriptor_after_rereset": "B16",
-            "enum.address_zero_after_disable": "D9",
-            "enum.replug_140_times": "B1",
         },
     ),
     Scenario(

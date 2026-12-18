@@ -1240,7 +1240,13 @@ usb_ResetDevice.enable:
 	call	_Error.check
 	ld	a, (ix+9)
 	or	a, a
-	jp	nz, usb_ResetDevice.abort
+	jr	z, usb_ResetDevice.enable.addressed
+	; SET_ADDRESS failed: give back the address reserved for it.
+	ld	iy, (ix+15)
+	ld	a, (iy + reset.setup.wValue+0)
+	call	_FreeAddress
+	jp	usb_ResetDevice.abort
+usb_ResetDevice.enable.addressed:
 	; SET_ADDRESS recovery: the device may ignore its new address for 2 ms
 	; after the status stage (USB 2.0 9.2.6.3), so wait before ENABLED lets
 	; the application send to it.
@@ -2637,6 +2643,10 @@ _DeviceDisabled.recursed:
 _DeviceDisabled.start:
 	push	bc
 	push	ix
+	; The device is back at the default address: release its own (B1, D9).
+	ld	a, (ix + device.addr+1)
+	call	_FreeAddress
+	ld	(ix + device.addr+1), 0
 	ld	de, (ix + device.endpoints+1)
 	ld	ix, (ix + device.child+1)
 	ld	hl, _DeviceDisabled.recursed
@@ -2678,6 +2688,38 @@ _DeviceDisabled.event:
 _DeviceDisabled.pop2return:
 	pop	bc
 	pop	ix
+	ret
+
+; Input:
+;  a = device address, 0 for none
+; Output:
+;  af = ?
+;  bc = ?
+;  hl = ?
+_FreeAddress:
+	or	a, a
+	ret	z
+	ld	c, a
+	and	a, 7
+	ld	b, a
+	ld	a, c
+	rrca
+	rrca
+	rrca
+	and	a, usedAddresses_size-1
+assert (~usedAddresses & (usedAddresses_size-1) == usedAddresses_size-1)
+	ld	hl, usedAddresses
+	add	a, l
+	ld	l, a
+	ld	a, 0xFE	; ~1
+	inc	b
+	jr	_FreeAddress.start
+_FreeAddress.shift:
+	rlca
+_FreeAddress.start:
+	djnz	_FreeAddress.shift
+	and	a, (hl)
+	ld	(hl), a
 	ret
 
 ; Input:
