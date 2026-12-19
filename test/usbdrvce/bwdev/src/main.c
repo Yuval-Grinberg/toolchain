@@ -79,10 +79,18 @@ static usb_error_t slot_handler(usb_endpoint_t endpoint, usb_transfer_status_t s
     return USB_SUCCESS;
 }
 
+/* Cycles spent inside usb_HandleEvents while streaming: the library's
+ * work (and any interrupt that lands in it); the rest of a stream's time is
+ * the wait loop, which is nearly all waiting for the host. */
+static uint32_t handle_cycles;
+
 static bool wait_slot(unsigned slot) {
     uint32_t start = usb_GetCycleCounter();
     while (!slot_done[slot]) {
-        if (usb_HandleEvents() != USB_SUCCESS || usbtest_ms_since(start) >= WAIT_MS) {
+        uint32_t t0 = usbtest_now();
+        usb_error_t error = usb_HandleEvents();
+        handle_cycles += usbtest_now() - t0;
+        if (error != USB_SUCCESS || usbtest_ms_since(start) >= WAIT_MS) {
             return false;
         }
     }
@@ -178,14 +186,28 @@ int main(void) {
         usb_endpoint_t out = usb_GetDeviceEndpoint(host, USB_HOST_TO_DEVICE | 2);
         usb_endpoint_t in = usb_GetDeviceEndpoint(host, USB_DEVICE_TO_HOST | 1);
 
+        /* BW-cpu for the device role (CEmu): the library's cycles per
+         * stream, from the profile (usbtest_profile is a no-op on hardware) */
+        usbtest_profile(true, "dev_out");
+        handle_cycles = 0;
         got = receive_stream(out, chunks, &cycles);
+        usbtest_profile(false, "dev_out");
         CHECK("bwdev.out_intact", got == chunks, "%u of %u chunks", got, chunks);
         METRIC_TOL("bwdev/out_Bps", bytes_per_second((chunks - 1) * CHUNK, cycles), "B/s",
                    "1.0");
+        METRIC_TOL("bwdev/out_handle_events_permille",
+                   (uint32_t)((uint64_t)handle_cycles * 1000 / (cycles ? cycles : 1)),
+                   "permille", "1.0");
 
+        usbtest_profile(true, "dev_in");
+        handle_cycles = 0;
         got = send_stream(in, chunks, &cycles);
+        usbtest_profile(false, "dev_in");
         CHECK("bwdev.in_sent", got == chunks, "%u of %u chunks", got, chunks);
         METRIC_TOL("bwdev/in_Bps", bytes_per_second(chunks * CHUNK, cycles), "B/s", "1.0");
+        METRIC_TOL("bwdev/in_handle_events_permille",
+                   (uint32_t)((uint64_t)handle_cycles * 1000 / (cycles ? cycles : 1)),
+                   "permille", "1.0");
 
         usbtest_wait(&finished, WAIT_MS);
         CHECK("bwdev.host_finished", finished, "%u vendor INs, no done request",
