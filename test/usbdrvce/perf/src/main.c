@@ -21,7 +21,9 @@
 
 #include "usbtest.h"
 
-#define CYCLES_PER_MS 48000UL
+/* Timer 2 counts CPU cycles: 48000 per ms, or 6000 with "cpu6". The library
+ * itself assumes 48 MHz for its delays (F7), but these figures are real time. */
+static uint32_t cycles_per_ms = 48000UL;
 
 static usb_device_t device;
 static volatile bool enabled, async_done;
@@ -68,7 +70,7 @@ static unsigned stack_used(const uint8_t *top) {
 }
 
 static uint32_t ms_x100(uint32_t cycles) {
-    return cycles * 100 / CYCLES_PER_MS;
+    return cycles * 100 / cycles_per_ms;
 }
 
 static void control_costs(void) {
@@ -173,6 +175,7 @@ int main(void) {
     unsigned enum_only = usbtest_param("enum_only", 0);
     if (usbtest_param("cpu6", 0)) {
         boot_Set6MHzMode();
+        cycles_per_ms = 6000UL;
     }
     usbtest_stopwatch_start();
 
