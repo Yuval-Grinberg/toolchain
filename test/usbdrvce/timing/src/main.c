@@ -21,11 +21,20 @@ int main(void) {
     usbtest_stopwatch_start();
     NOTE("stopwatch read cost %lu cycles", (unsigned long)usbtest_read_cost);
     {
-        /* Exact in CEmu. On hardware a timer read varies by a cycle or so
-         * (first run, OS 5.8.1: 1 cycle), so allow a few. */
-        uint32_t t0 = usbtest_now();
-        value = usbtest_now() - t0 - usbtest_read_cost;
-        CHECK("timing.empty_window_is_zero", value + 4 <= 8, "empty window %ld cycles", (long)value);
+        /* Exact in CEmu. On hardware a single read can take one more round of
+         * timer_GetSafe (about 18 cycles, OS 5.8.1), so the cheapest of 16
+         * windows must be 0, within a few cycles; NOTE the dearest. */
+        int32_t lo = INT32_MAX, hi = INT32_MIN;
+        for (uint8_t i = 0; i < 16; i++) {
+            uint32_t t0 = usbtest_now();
+            int32_t w = (int32_t)(usbtest_now() - t0 - usbtest_read_cost);
+            lo = w < lo ? w : lo;
+            hi = w > hi ? w : hi;
+        }
+        value = (uint32_t)lo;
+        NOTE("empty windows over 16: min %ld max %ld cycles", (long)lo, (long)hi);
+        CHECK("timing.empty_window_is_zero", lo + 4 <= 8 && lo >= -4,
+              "empty window %ld cycles", (long)lo);
     }
     {
         TIME_BEGIN(spin);

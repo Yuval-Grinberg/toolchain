@@ -285,12 +285,27 @@ static inline uint32_t usbtest_now(void) {
     return timer_GetSafe(1, TIMER_UP);
 }
 
+/* One sample of the read cost, in straight-line code like the windows it
+ * is subtracted from (a loop body compiles differently: 27 cycles less). */
+static __attribute__((noinline)) uint32_t usbtest_read_cost_sample(void) {
+    uint32_t t0 = usbtest_now();
+    return usbtest_now() - t0;
+}
+
 static void usbtest_stopwatch_start(void) {
     timer_Disable(1);
     timer_Set(1, 0);
     timer_Enable(1, TIMER_CPU, TIMER_NOINT, TIMER_UP);
-    uint32_t t0 = usbtest_now();
-    usbtest_read_cost = usbtest_now() - t0;
+    /* timer_GetSafe reads until two reads agree: on hardware a read now and
+     * then takes one more round (about 18 cycles), so take the cheapest of
+     * several samples (CEmu: all equal). */
+    usbtest_read_cost = UINT32_MAX;
+    for (uint8_t i = 0; i < 16; i++) {
+        uint32_t cost = usbtest_read_cost_sample();
+        if (cost < usbtest_read_cost) {
+            usbtest_read_cost = cost;
+        }
+    }
 }
 
 /* Fixed work: the baseline holds the value exactly (runs are deterministic). */

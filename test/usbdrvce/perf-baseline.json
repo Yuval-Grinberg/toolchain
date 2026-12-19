@@ -576,7 +576,7 @@
   "better": "lower"
  },
  "timing/spin_1ms": {
-  "value": 49157.0,
+  "value": 49166.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
