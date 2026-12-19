@@ -1,11 +1,13 @@
 /*
  * T-event: the event-callback return contract. Audit items D7 and D24.
- * Header: "Return USB_SUCCESS to initialize the device, USB_IGNORE to ignore
- * it without erroring" (USB_DEVICE_CONNECTED_EVENT).
+ * Since F10, USB_IGNORE from a callback means "handled" for every event but
+ * USB_DEFAULT_SETUP_EVENT: usb_HandleEvents returns USB_SUCCESS and handles
+ * the interrupt to the end, so the event is not delivered again.
  */
 #include "usbtest.h"
 
 static volatile bool connected;
+static unsigned connected_events;
 static unsigned debug_events;
 
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
@@ -16,6 +18,7 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
     }
     if (event == USB_DEVICE_CONNECTED_EVENT) {
         connected = true;
+        connected_events++;
         return USB_IGNORE;
     }
     return USB_SUCCESS;
@@ -40,6 +43,8 @@ int main(void) {
           "usb_HandleEvents returned %d after the callback returned USB_IGNORE", first_error);
     /* Debug events are delivered in normal builds (callbacks must tolerate them). */
     usbtest_pump(50);
+    CHECK("event.ignored_event_not_repeated", connected_events == 1,
+          "CONNECTED delivered %u times", connected_events);
     NOTE("debug events seen: %u", debug_events);
     CHECK("event.debug_events_delivered", debug_events > 0, "no debug events");
     usb_Cleanup();

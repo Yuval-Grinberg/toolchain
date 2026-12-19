@@ -625,8 +625,7 @@ ALL: List[Scenario] = [
         program="event",
         factory=lambda: LoopbackDevice(),
         expected=["event.connected_seen", "event.ignore_is_not_an_error",
-                  "event.debug_events_delivered"],
-        xfail={"event.ignore_is_not_an_error": "D7"},
+                  "event.ignored_event_not_repeated", "event.debug_events_delivered"],
     ),
     Scenario(
         name="timer",
