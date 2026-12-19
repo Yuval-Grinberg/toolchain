@@ -397,6 +397,21 @@ def _perf_post_check(ctx):
     recovery = _frames(reset, setups[0][1])
     yield ("metric", "enum/reset_pulse_ms_x100", int(pulse * 100), "ms/100", 0)
     yield ("metric", "enum/reset_recovery_ms_x100", int(recovery * 100), "ms/100", 0)
+    # BW-model (Phase 3c): CEmu holds the bus to its per-frame budget. A
+    # full-speed frame carries at most 19 bulk packets of 64 bytes (USB 2.0
+    # Table 5-9); a 20 KiB transfer needs 17 frames.
+    frames = getattr(model, "bulk_frames", None)
+    if frames:
+        busiest = max(n for _, n in frames)
+        yield ("perf.bus_bulk_bytes_per_frame_at_most_1216",
+               "PASS" if 18 * 64 <= busiest <= 19 * 64 else "FAIL",
+               f"busiest frame {busiest} bytes ({busiest / 64:g} packets)")
+        yield ("metric", "bus/bulk_bytes_busiest_frame", busiest, "bytes", 0)
+        out = next((m for m in ctx.metrics if m.id == "bulk/out_20480"), None)
+        if out is not None:
+            ms = out.value / 48000
+            yield ("perf.bus_bulk_20480_takes_16ms_or_more", "PASS" if ms >= 16 else "FAIL",
+                   f"{ms:.1f} ms")
     yield ("perf.reset_pulse_at_least_50ms", "PASS" if pulse >= 50 else "FAIL", f"{pulse} ms")
     yield ("perf.reset_recovery_at_least_10ms", "PASS" if recovery >= 10 else "FAIL",
            f"{recovery} ms")
@@ -446,6 +461,9 @@ def _msd_device():
 def _msd_post_check(ctx):
     model = ctx.model
     if not isinstance(model, MsdDevice):
+        return
+    if model.image.closed:  # the peer was destroyed (an unplug) before the check
+        yield "msd.peer_has_written_blocks", "FAIL", "the disk image was already closed"
         return
     model.image.flush()
     model.image.seek(100 * 512)
@@ -655,6 +673,8 @@ ALL: List[Scenario] = [
         expected=["perf.init", "perf.enabled", "perf.configured", "perf.bulk_in_64",
                   "perf.bulk_in_512", "perf.bulk_in_4096", "perf.bulk_in_20480",
                   "perf.bulk_in_21504", "perf.heap_in_64_done", "perf.heap_in_21504_done",
+                  "perf.bus_bulk_bytes_per_frame_at_most_1216",
+                  "perf.bus_bulk_20480_takes_16ms_or_more",
                   "perf.reset_pulse_at_least_50ms",
                   "perf.reset_recovery_at_least_10ms", "perf.set_address_recovery_at_least_2ms"],
         post_check=_perf_post_check,

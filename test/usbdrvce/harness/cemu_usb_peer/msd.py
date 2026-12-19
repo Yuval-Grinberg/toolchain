@@ -141,7 +141,11 @@ class MsdDevice(Device):
             if data is not None:
                 n = len(data)
             self.length -= n
-            self.state = STATUS
+            # The host may move the data phase in several transfers (CEmu gives
+            # each frame only what fits on the bus): it ends when all of it has
+            # moved, or when this transfer came back short.
+            if not self.length or n < ev.length:
+                self.state = STATUS
             if ev.direction:
                 self._done(reply, ev, status, data if data is not None else b"")
                 if data is None:

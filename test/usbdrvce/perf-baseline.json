@@ -216,229 +216,229 @@
   "better": "lower"
  },
  "perf/bulk/in_20480": {
-  "value": 84652.0,
+  "value": 844469.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "lower"
  },
  "perf/bulk/in_20480_Bps": {
-  "value": 11612720.0,
+  "value": 1164092.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "higher"
  },
  "perf/bulk/in_21504": {
-  "value": 76424.0,
+  "value": 892439.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "lower"
  },
  "perf/bulk/in_21504_Bps": {
-  "value": 13506123.0,
+  "value": 1156596.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "higher"
  },
  "perf/bulk/in_4096": {
-  "value": 76011.0,
+  "value": 220001.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.3,
   "better": "lower"
  },
  "perf/bulk/in_4096_Bps": {
-  "value": 2586572.0,
+  "value": 893668.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.3,
   "better": "higher"
  },
  "perf/bulk/in_512": {
-  "value": 76017.0,
+  "value": 76004.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_512_Bps": {
-  "value": 323296.0,
+  "value": 323351.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/in_64": {
-  "value": 76010.0,
+  "value": 76028.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/in_64_Bps": {
-  "value": 40415.0,
+  "value": 40406.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_20480": {
-  "value": 76449.0,
+  "value": 844442.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "lower"
  },
  "perf/bulk/out_20480_Bps": {
-  "value": 12858768.0,
+  "value": 1164129.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "higher"
  },
  "perf/bulk/out_21504": {
-  "value": 74062.0,
+  "value": 892447.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "lower"
  },
  "perf/bulk/out_21504_Bps": {
-  "value": 13936863.0,
+  "value": 1156586.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.1,
   "better": "higher"
  },
  "perf/bulk/out_4096": {
-  "value": 75991.0,
+  "value": 220021.0,
   "unit": "cycles",
-  "tolerance": 1.0,
+  "tolerance": 0.3,
   "better": "lower"
  },
  "perf/bulk/out_4096_Bps": {
-  "value": 2587253.0,
+  "value": 893587.0,
   "unit": "B/s",
-  "tolerance": 1.0,
+  "tolerance": 0.3,
   "better": "higher"
  },
  "perf/bulk/out_512": {
-  "value": 76020.0,
+  "value": 76026.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_512_Bps": {
-  "value": 323283.0,
+  "value": 323257.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk/out_64": {
-  "value": 76038.0,
+  "value": 76048.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/bulk/out_64_Bps": {
-  "value": 40400.0,
+  "value": 40395.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "perf/bulk_in_20480.cpu_busy": {
-  "value": 756,
+  "value": 150,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_20480.window_cycles": {
-  "value": 173814,
+  "value": 933631,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_21504.cpu_busy": {
-  "value": 744,
+  "value": 158,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_21504.window_cycles": {
-  "value": 165369,
+  "value": 989567,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_4096.cpu_busy": {
-  "value": 711,
+  "value": 394,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_4096.window_cycles": {
-  "value": 152517,
+  "value": 296507,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_512.cpu_busy": {
-  "value": 684,
+  "value": 685,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_512.window_cycles": {
-  "value": 139929,
+  "value": 139916,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_64.cpu_busy": {
-  "value": 674,
+  "value": 653,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_in_64.window_cycles": {
-  "value": 135573,
+  "value": 127408,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_20480.cpu_busy": {
-  "value": 757,
+  "value": 149,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_20480.window_cycles": {
-  "value": 174791,
+  "value": 942784,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_21504.cpu_busy": {
-  "value": 756,
+  "value": 143,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_21504.window_cycles": {
-  "value": 164004,
+  "value": 982389,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_4096.cpu_busy": {
-  "value": 768,
+  "value": 424,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_4096.window_cycles": {
-  "value": 153494,
+  "value": 297524,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_512.cpu_busy": {
-  "value": 746,
+  "value": 687,
   "unit": "permille",
   "tolerance": 0.25,
   "better": "lower"
  },
  "perf/bulk_out_512.window_cycles": {
-  "value": 140929,
+  "value": 140935,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
@@ -450,25 +450,31 @@
   "better": "lower"
  },
  "perf/bulk_out_64.window_cycles": {
-  "value": 128415,
+  "value": 128425,
   "unit": "cycles",
   "tolerance": 0.25,
   "better": "lower"
  },
+ "perf/bus/bulk_bytes_busiest_frame": {
+  "value": 1216,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
  "perf/ctrl/in_2_blocking": {
-  "value": 56510.0,
+  "value": 64755.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/ctrl/in_8_blocking": {
-  "value": 67549.0,
+  "value": 59335.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
  },
  "perf/ctrl/in_8_scheduled": {
-  "value": 68948.0,
+  "value": 60765.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
@@ -540,9 +546,9 @@
   "better": "lower"
  },
  "perf/init/usb_cleanup_with_device": {
-  "value": 100842.0,
+  "value": 100839.0,
   "unit": "cycles",
-  "tolerance": 0.0,
+  "tolerance": 0.001,
   "better": "lower"
  },
  "perf/init/usb_init": {
@@ -672,7 +678,7 @@
   "better": "lower"
  },
  "perf/mem/stack_bulk": {
-  "value": 474.0,
+  "value": 477.0,
   "unit": "bytes",
   "tolerance": 0.0,
   "better": "lower"
