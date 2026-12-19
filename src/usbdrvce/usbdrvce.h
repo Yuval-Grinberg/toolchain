@@ -992,7 +992,10 @@ usb_error_t usb_SetInterface(usb_device_t device,
  * are no pending transfers, and returns USB_ERROR_NOT_SUPPORTED otherwise.  If
  * acting as usb device, this also has the side effect of asynchronously
  * cancelling all pending transfers to \p endpoint (their callbacks get
- * USB_TRANSFER_CANCELLED | USB_TRANSFER_STALLED).
+ * USB_TRANSFER_CANCELLED | USB_TRANSFER_STALLED).  While a device-role OUT
+ * endpoint is halted, data the host sends to it is answered with STALL and
+ * discarded: a transfer scheduled on it in the meantime receives only data
+ * sent after the halt is cleared.
  * @param endpoint The endpoint to set the halt condition of.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -1005,7 +1008,9 @@ usb_error_t usb_SetEndpointHalt(usb_endpoint_t endpoint);
  * any non-control transfer stalls, this is called
  * automatically, so you only need to call this if you need to clear an endpoint
  * halt for a reason other than a stalled transfer. This function blocks until
- * the halt condition is cleared.
+ * the halt condition is cleared.  If acting as usb device, the halt is
+ * also cleared when the host sends CLEAR_FEATURE(ENDPOINT_HALT); either way
+ * the endpoint's data toggle is reset and its FIFO is emptied.
  * @param endpoint The endpoint to clear the halt condition of.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
