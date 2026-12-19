@@ -3058,11 +3058,11 @@ _CreateEndpoint.intr:
 .rept 5-2
 	add	hl, hl
 .endr
-	ld	e, 348-0x100
+	ld	e, 350-0x100	; out
 	inc	d
 	bit_mask	endpoint.transferInfo.dir, (iy + (endpoint.transferInfo - endpoint))
 	jr	z, _CreateEndpoint.schedule
-	ld	e, 350-0x100
+	ld	e, 348-0x100	; in
 _CreateEndpoint.schedule:
 	call	_ScheduleEndpoint
 	rr	a
