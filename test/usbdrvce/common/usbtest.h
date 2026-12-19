@@ -33,7 +33,16 @@ static unsigned usbtest_failures;
 #include <ti/info.h>
 #include <ti/screen.h>
 
+/* The log AppVar. A release hardware build names it after the program
+ * (-DUSBTEST_LOG=LINIT for UINIT, see hw/run_hw_tests.py prepare), so a
+ * batch of programs can run back to back and every log be fetched after. */
+#ifdef USBTEST_LOG
+#define USBTEST_STR2(x) #x
+#define USBTEST_STR(x) USBTEST_STR2(x)
+#define USBTEST_LOG_NAME USBTEST_STR(USBTEST_LOG)
+#else
 #define USBTEST_LOG_NAME "UTLOG"
+#endif
 #define USBTEST_PARAM_NAME "UTPARAM"
 
 static char usbtest_line[256];
@@ -196,7 +205,8 @@ static void usbtest_request(const char *line) {
 
 static void usbtest_done(void) {
     usbtest_printf("DONE %u\n", usbtest_failures);
-    usbtest_wait_key(usbtest_failures ? "FAILURES - log in UTLOG" : "all passed - log in UTLOG");
+    usbtest_wait_key(usbtest_failures ? "FAILURES - log in " USBTEST_LOG_NAME
+                                      : "all passed - log in " USBTEST_LOG_NAME);
 }
 
 #define USBTEST_PRINTF usbtest_printf

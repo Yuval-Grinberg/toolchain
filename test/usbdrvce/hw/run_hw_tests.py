@@ -55,6 +55,13 @@ PC_FILES = ["scenarios.py", "hw/pc_host.py", "hw/physical_host.py", "harness/cem
 HW_RELEASE_ARGS = ["USBTEST_FLAGS=-DUSBTEST_HW", "OBJDIR=obj-hwrel", "BINDIR=bin-hwrel"]
 
 
+def log_name(sc) -> str:
+    """The program's log AppVar: its name with L for the U (UINIT -> LINIT)."""
+    with open(os.path.join(TESTS, sc.program, "makefile")) as f:
+        name = re.search(r"^NAME\s*=\s*(\S+)", f.read(), re.M).group(1)
+    return "L" + name[1:]
+
+
 def _scenarios(names: List[str]) -> List[scenarios.Scenario]:
     by_name = {sc.name: sc for sc in scenarios.ALL}
     unknown = [n for n in names if n not in by_name]
@@ -81,7 +88,12 @@ def prepare(args) -> None:
         if sc.needs_peer:
             print(f"warning: {sc.name} needs a USB peer (gadget, PC or device)")
         pdir = os.path.join(TESTS, sc.program)
-        build = subprocess.run(["make", "-s"] + HW_RELEASE_ARGS, cwd=pdir, text=True,
+        log = log_name(sc)
+        for d in ("obj-hwrel", "bin-hwrel"):  # the log name is a build flag
+            shutil.rmtree(os.path.join(pdir, d), ignore_errors=True)
+        build = subprocess.run(["make", "-s"] + HW_RELEASE_ARGS[1:] +
+                               [f"USBTEST_FLAGS=-DUSBTEST_HW -DUSBTEST_LOG={log}"],
+                               cwd=pdir, text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         if build.returncode:
             raise SystemExit(f"{sc.program}: build failed\n{build.stdout}")
@@ -99,7 +111,7 @@ def prepare(args) -> None:
         if sc.between_runs is scenarios._send_link_file:
             with open(os.path.join(folder, "UOSLINK.8xv"), "wb") as f:
                 f.write(make_8xv("UOSLINK", OS_LINK_TEXT))
-        steps.append(f"- [ ] {i:02d} `{sc.name}`: run `{bins[0][:-4]}`"
+        steps.append(f"- [ ] {i:02d} `{sc.name}`: run `{bins[0][:-4]}` (log: {log})"
                      + (f", {sc.runs} times" if sc.runs > 1 else "")
                      + (" (needs a USB peer)" if sc.needs_peer else ""))
         if sc.hw_steps:
@@ -143,7 +155,7 @@ def simulate(args) -> None:
             # run the last command again.
             for _ in range(args.timeout):
                 h.run(1000)
-                if h.cmd(f"receive-file UTLOG {path}", check=False).startswith("OK"):
+                if h.cmd(f"receive-file {log_name(sc)} {path}", check=False).startswith("OK"):
                     text = tifile.read_appvar(open(path, "rb").read())[1].decode("ascii", "replace")
                     if "\nDONE" in text and f"TEST {sc.expected[0]} " in text:
                         break
@@ -151,7 +163,7 @@ def simulate(args) -> None:
                 print(f"{sc.name}: no DONE after {args.timeout} s")
             h.cmd("key enter 100")
             h.run(1000)
-            print(sc.name, h.cmd(f"receive-file UTLOG {path}", check=False))
+            print(sc.name, h.cmd(f"receive-file {log_name(sc)} {path}", check=False))
 
 
 def parse(sc, lines: List[str], host: dict = None):
