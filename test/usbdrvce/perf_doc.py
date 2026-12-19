@@ -3,7 +3,8 @@
 perf-baseline.json (CEmu figures), so the page cannot drift from what the
 test suite measures.
 
-    perf_doc.py            write docs/libraries/usbdrvce-perf.inc
+    perf_doc.py            write docs/libraries/usbdrvce-perf.txt (not .inc: the
+                           repository's .gitignore ignores *.inc)
     perf_doc.py --check    exit 1 if that file is out of date
 """
 import argparse
@@ -13,7 +14,7 @@ import sys
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(TESTS, "perf-baseline.json")
-OUT = os.path.join(TESTS, "..", "..", "docs", "libraries", "usbdrvce-perf.inc")
+OUT = os.path.join(TESTS, "..", "..", "docs", "libraries", "usbdrvce-perf.txt")
 MHZ = 48
 
 # (metric, what it measures)
