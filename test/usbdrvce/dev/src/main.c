@@ -24,6 +24,9 @@ size_t max_packet_size_null_dirty_hl(void);  /* dirty.s */
 
 static volatile bool configured, vendor_out_done;
 static volatile uint8_t setups;
+/* B21: the CX interrupt status when the refused no-data probe (vendor
+ * request 0x7E) arrives; bit 3 is command end.  0xFF: never seen. */
+static volatile uint8_t probe_cx_isr = 0xFF;
 static uint8_t vendor_in[4] = { 'P', 'O', 'N', 'G' };
 static uint8_t vendor_out[4];
 static volatile usb_transfer_status_t pending_status;
@@ -45,6 +48,10 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
             const usb_control_setup_t *setup = event_data;
             usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
             setups++;
+            if (setup->bmRequestType == (USB_HOST_TO_DEVICE | USB_VENDOR_REQUEST) &&
+                setup->bRequest == 0x7E) {
+                probe_cx_isr = *(volatile uint8_t *)(0xE20000 + 0x144); /* usbCxIsr */
+            }
             if (setup->bmRequestType == (USB_DEVICE_TO_HOST | USB_VENDOR_REQUEST) &&
                 setup->bRequest == 0x02 && setup->wLength == sizeof(vendor_in)) {
                 usb_ScheduleDefaultControlTransfer(host, setup, vendor_in, NULL, NULL);
@@ -222,6 +229,7 @@ int main(void) {
         }
         ok++;
     }
+    NOTE("B21: CX ISR at the no-data probe %02X", (unsigned)probe_cx_isr);
     CHECK("dev.bulk_echo", ok == ECHOES, "%u of %u echoes", ok, ECHOES);
 
 done:
