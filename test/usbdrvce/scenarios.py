@@ -744,6 +744,10 @@ def msd_image() -> bytes:
     return bytes(image)
 
 
+M3 = ("M3: msddrvce leaves its control-request timeout running; it fires 1 s later "
+      "(F4) and its error aborts the msddrvce call then running (decision pending)")
+
+
 def _msd_device():
     fd, path = tempfile.mkstemp(prefix="usbtest-msd-", suffix=".img")
     with os.fdopen(fd, "wb") as f:
@@ -1050,6 +1054,30 @@ ALL: List[Scenario] = [
                      f"intr{k}_bulk_at_least_90pct_of_left")]
                  + ["bwm.two_streams_complete", "bwm.two_streams_at_least_90pct",
                     "bwm.stream_data_intact", "bwm.peer_sink_intact"],
+        timeout_ms=120000,
+    ),
+    Scenario(
+        # Phase 3c BW-class: msddrvce sequential reads and writes.
+        name="msd-bw",
+        program="msd",
+        factory=_msd_device,
+        params={"bw": 1},
+        expected=["msd.open", "msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
+                  "msdbw.write_by_8_intact", "msdbw.write_by_1_intact"],
+        # M3: msddrvce never stops its 1 s control-request timer; with F4's
+        # working timers it fires during the reads and its error aborts them.
+        # (the last run, after msddrvce has recovered, passes)
+        xfail={t: M3 for t in ("msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
+                               "msdbw.write_by_8_intact")},
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # Phase 3c BW-class: srldrvce echo through the CDC-ACM model.
+        name="srl-bw",
+        program="srl",
+        factory=CdcAcmDevice,
+        params={"mode": 2},
+        expected=["srl.init", "srlbw.open", "srlbw.echo_16384_intact"],
         timeout_ms=120000,
     ),
     Scenario(

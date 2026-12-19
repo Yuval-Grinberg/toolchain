@@ -5,6 +5,12 @@
  *   except block 0, an MBR with two primary partitions:
  *     type 0x0C at 2048, 4096 blocks; type 0x83 at 6144, 2048 blocks.
  * Audit items M1 (last_lba top byte) and M2 (msd_Info block count).
+ *
+ * Param "bw" 1 is Phase 3c BW-class instead: sequential reads of 1 MiB
+ * (blocks 2048-4095) one block a call and eight blocks (4 KiB) a call, every
+ * block checked; then writes of eight blocks a call (1 MiB at 4096) and one
+ * block a call (256 KiB at 6144), with a pattern of their own, read back and
+ * checked. Rates in B/s, and the cycles each call costs above the bus time.
  */
 #include <msddrvce.h>
 #include <string.h>
@@ -18,7 +24,7 @@ static usb_device_t device;
 static volatile bool enabled, async_done;
 static volatile msd_error_t async_error;
 static msd_t msd;
-static uint8_t buffer[4 * MSD_BLOCK_SIZE];
+static uint8_t buffer[8 * MSD_BLOCK_SIZE];
 
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
     (void)data;
@@ -50,6 +56,91 @@ static size_t check_pattern(const uint8_t *p, uint32_t lba, size_t n) {
     return n;
 }
 
+/* ---- BW-class ---- */
+static void wpattern(uint8_t *p, uint32_t lba, unsigned blocks) {
+    for (unsigned b = 0; b < blocks; b++, lba++) {
+        for (unsigned i = 0; i < MSD_BLOCK_SIZE; i++) {
+            *p++ = (uint8_t)(lba * 7 + i + 0x5A);
+        }
+    }
+}
+
+static bool wpattern_ok(const uint8_t *p, uint32_t lba, unsigned blocks) {
+    for (unsigned b = 0; b < blocks; b++, lba++) {
+        for (unsigned i = 0; i < MSD_BLOCK_SIZE; i++) {
+            if (*p++ != (uint8_t)(lba * 7 + i + 0x5A)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+static uint32_t rate(uint32_t bytes, uint32_t cycles) {
+    return (uint32_t)((uint64_t)bytes * 48000000 / (cycles ? cycles : 1));
+}
+
+/* Reads `total` blocks from lba, `per` a call; returns cycles, or 0 when a
+ * read failed or a block was wrong (checking is not timed). */
+static uint32_t read_run(uint32_t lba, unsigned total, unsigned per, bool written) {
+    uint32_t cycles = 0;
+    for (unsigned done = 0; done < total; done += per) {
+        uint32_t t0 = usbtest_now();
+        uint24_t got = msd_Read(&msd, lba + done, per, buffer);
+        cycles += usbtest_now() - t0 - usbtest_read_cost;
+        bool ok = got == per && (written ? wpattern_ok(buffer, lba + done, per)
+                                         : check_pattern(buffer, lba + done,
+                                                         per * MSD_BLOCK_SIZE) ==
+                                               per * MSD_BLOCK_SIZE);
+        if (!ok) {
+            NOTE("read at %lu: %u of %u blocks", (unsigned long)(lba + done), (unsigned)got, per);
+            return 0;
+        }
+    }
+    return cycles;
+}
+
+static uint32_t write_run(uint32_t lba, unsigned total, unsigned per) {
+    uint32_t cycles = 0;
+    for (unsigned done = 0; done < total; done += per) {
+        wpattern(buffer, lba + done, per);
+        uint32_t t0 = usbtest_now();
+        uint24_t put = msd_Write(&msd, lba + done, per, buffer);
+        cycles += usbtest_now() - t0 - usbtest_read_cost;
+        if (put != per) {
+            NOTE("write at %lu: %u of %u blocks", (unsigned long)(lba + done), (unsigned)put, per);
+            return 0;
+        }
+    }
+    return cycles;
+}
+
+static void bw_class(void) {
+    static const struct { const char *name; uint32_t lba; unsigned total, per; bool write; } runs[] = {
+        { "read_by_1", 2048, 2048, 1, false },
+        { "read_by_8", 2048, 2048, 8, false },
+        { "write_by_8", 4096, 2048, 8, true },
+        { "write_by_1", 6144, 512, 1, true },
+    };
+    usbtest_stopwatch_start();
+    char id[48];
+    for (unsigned r = 0; r < sizeof(runs) / sizeof(runs[0]); r++) {
+        uint32_t c = runs[r].write ? write_run(runs[r].lba, runs[r].total, runs[r].per)
+                                   : read_run(runs[r].lba, runs[r].total, runs[r].per, false);
+        bool ok = c && (!runs[r].write || read_run(runs[r].lba, runs[r].total, 8, true));
+        sprintf(id, "msdbw.%s_intact", runs[r].name);
+        CHECK(id, ok, "failed (see NOTE)");
+        if (!ok) {
+            continue;
+        }
+        uint32_t bytes = (uint32_t)runs[r].total * MSD_BLOCK_SIZE;
+        sprintf(id, "msdbw/%s_Bps", runs[r].name);
+        METRIC_TOL(id, rate(bytes, c), "B/s", "0.1");
+        sprintf(id, "msdbw/%s_cycles_per_call", runs[r].name);
+        METRIC_TOL(id, c / (runs[r].total / runs[r].per), "cycles", "0.1");
+    }
+}
+
 int main(void) {
     static msd_transfer_t xfer;
     static msd_partition_t parts[4];
@@ -70,6 +161,14 @@ int main(void) {
         return 0;
     }
 
+    if (usbtest_param("bw", 0)) {
+        bw_class();
+        msd_Close(&msd);
+        usb_Cleanup();
+        DONE();
+        return 0;
+    }
+
     error = msd_Info(&msd, &info);
     CHECK("msd.info_block_size", error == MSD_SUCCESS && info.bsize == MSD_BLOCK_SIZE,
           "-> %d, bsize %lu", error, (unsigned long)info.bsize);
@@ -81,9 +180,9 @@ int main(void) {
           "%u blocks, first bad byte %u", (unsigned)count,
           (unsigned)check_pattern(buffer, 1, MSD_BLOCK_SIZE));
     count = msd_Read(&msd, 10, 4, buffer);
-    CHECK("msd.read_four", count == 4 && check_pattern(buffer, 10, sizeof(buffer)) == sizeof(buffer),
+    CHECK("msd.read_four", count == 4 && check_pattern(buffer, 10, (4 * MSD_BLOCK_SIZE)) == (4 * MSD_BLOCK_SIZE),
           "%u blocks, first bad byte %u", (unsigned)count,
-          (unsigned)check_pattern(buffer, 10, sizeof(buffer)));
+          (unsigned)check_pattern(buffer, 10, (4 * MSD_BLOCK_SIZE)));
     count = msd_Read(&msd, BLOCKS - 1, 1, buffer);
     CHECK("msd.read_last_block",
           count == 1 && check_pattern(buffer, BLOCKS - 1, MSD_BLOCK_SIZE) == MSD_BLOCK_SIZE,

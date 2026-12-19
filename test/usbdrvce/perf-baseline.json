@@ -623,6 +623,18 @@
   "tolerance": 0.0,
   "better": "lower"
  },
+ "msd-bw/msdbw/write_by_1_Bps": {
+  "value": 188956.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "msd-bw/msdbw/write_by_1_cycles_per_call": {
+  "value": 130061.0,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
  "os-device/os/link_send_ms": {
   "value": 2160,
   "unit": "ms",
@@ -1318,6 +1330,12 @@
   "unit": "bytes",
   "tolerance": 0.0,
   "better": "lower"
+ },
+ "srl-bw/srlbw/echo_16384_Bps": {
+  "value": 53857.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
  },
  "timer/timer/wait_7ms_cycles": {
   "value": 345590.0,
