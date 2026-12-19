@@ -646,10 +646,6 @@ ALL: List[Scenario] = [
                   "bulk.peer_got_each_byte_once"],
         post_check=_bulk_post_check,
         xfail={
-            "bulk.host_clear_halt_idle": "B17",
-            "bulk.echo_after_halt_clear": "B17",
-            "bulk.host_halt_pending_refused": "B17",
-            "bulk.pending_in_completes": "B17",
             "bulk.retry_after_partial_progress": "B11",
             "bulk.peer_got_each_byte_once": "B11",
         },
@@ -845,7 +841,7 @@ ALL: List[Scenario] = [
         timeout_ms=30000,
     ),
     Scenario(
-        # Its own scenario because on master the halt never returns (B17).
+        # Its own scenario because before the B17 fix the halt never returned.
         name="dev-halt",
         program="dev",
         factory=lambda: Host(lambda host: _dev_script(host, halt=True)),
@@ -855,14 +851,6 @@ ALL: List[Scenario] = [
                   "host.clear_halt", "host.bulk_after_clear_halt"],
         post_check=_dev_post_check,
         params={"halt": 1},
-        xfail={
-            "<scenario>": "B17",
-            "dev.halt_cancels_pending": "B17",
-            "dev.bulk_after_clear_halt": "B17",
-            "host.halted_out_stalls": "B17",
-            "host.clear_halt": "B17",
-            "host.bulk_after_clear_halt": "B17",
-        },
         timeout_ms=15000,
     ),
     Scenario(
