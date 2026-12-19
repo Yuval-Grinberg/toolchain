@@ -45,7 +45,7 @@ The callback given to :code:`usb_Init()` receives every event, with its :code:`u
 
 - :code:`USB_ROLE_CHANGED_EVENT` once from within :code:`usb_Init()`, and again whenever a cable that changes the role is plugged in or out.
 - Device events (:code:`USB_DEVICE_CONNECTED_EVENT`, :code:`USB_DEVICE_ENABLED_EVENT`, :code:`USB_DEVICE_DISCONNECTED_EVENT` and so on) for every device: the one on the calculator's port and those behind hubs.
-- In the device role, :code:`USB_DEFAULT_SETUP_EVENT` for every setup packet from the host, and :code:`USB_HOST_CONFIGURE_EVENT` when the host selects a configuration.
+- In the device role, :code:`USB_DEFAULT_SETUP_EVENT` for every setup packet from the host, and :code:`USB_HOST_CONFIGURE_EVENT` when the host selects a configuration. A host may select it more than once (a PC usually does); each time the endpoints are rebuilt, queued transfers end with :code:`USB_TRANSFER_CANCELLED | USB_TRANSFER_NO_DEVICE`, and earlier endpoint handles become invalid.
 - The raw interrupt events (:code:`USB_DEVICE_INTERRUPT` onwards) for every enabled interrupt of their kind, in every build. :code:`USB_DEVICE_IDLE_INTERRUPT` and :code:`USB_B_SESSION_END_INTERRUPT` are never dispatched, because :code:`usb_Init()` leaves those interrupts disabled.
 
 The callback returns :code:`USB_SUCCESS`, or :code:`USB_IGNORE`, which means the same, to go on; it must do so for every event it does not handle.
