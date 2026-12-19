@@ -5,6 +5,7 @@
  * program waits at a prompt during a replug.
  *   replug.busy_enabled  the device was enabled before the replug
  *   replug.busy_disabled the device was disabled (usb_DisableDevice) first
+ *   replug.busy_adapter  on hardware, the OTG adapter is pulled out too
  * Expected each time: DISCONNECTED for the old device, then CONNECTED and
  * ENABLED for the new one (the handler resets it on CONNECTED), and the new
  * device answers a request.
@@ -59,11 +60,23 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
     return USB_SUCCESS;
 }
 
-static void busy_replug(const char *id, const char *answer_id) {
+/* The controller's view of the replug before the library handles it: which
+ * interrupts did it raise? (On hardware: is plug-removed raised when only
+ * the device is unplugged, or only with the OTG adapter?) */
+static void raw_state(const char *id) {
+    NOTE("%s: raw PORTSC %08lx USBSTS %08lx OTGISR %08lx OTGCSR %08lx ISR %02x", id,
+         *(volatile uint32_t *)0xE20030, *(volatile uint32_t *)0xE20014,
+         *(volatile uint32_t *)0xE20084, *(volatile uint32_t *)0xE20080,
+         *(volatile uint8_t *)0xE200C0);
+}
+
+/* what: the REQ text, which the hardware prompt shows. */
+static void busy_replug(const char *id, const char *answer_id, const char *what) {
     order_len = 0;
     order[0] = '\0';
     enabled = false;
-    REQUEST_BUSY("replug");
+    REQUEST_BUSY(what);
+    raw_state(id);
     usbtest_spin_cycles(300 * 48000UL); /* busy: no usb_HandleEvents */
     usbtest_wait(&enabled, 2000);
     NOTE("%s: events %s", id, order);
@@ -94,14 +107,21 @@ int main(void) {
     usbtest_wait(&enabled, 3000);
     CHECK("replug.enabled", enabled && device, "no ENABLED event");
 
-    busy_replug("replug.busy_enabled", "replug.busy_enabled_answers");
+    busy_replug("replug.busy_enabled", "replug.busy_enabled_answers",
+                "replug device: unplug the device, plug it back");
 
     if (device) {
         disabled = false;
         usb_DisableDevice(device);
         usbtest_wait(&disabled, 500);
     }
-    busy_replug("replug.busy_disabled", "replug.busy_disabled_answers");
+    busy_replug("replug.busy_disabled", "replug.busy_disabled_answers",
+                "replug device: unplug the device, plug it back");
+
+    /* The same with the OTG adapter pulled out of the calculator too (on
+     * hardware this also changes the ID pin; CEmu replugs the same way). */
+    busy_replug("replug.busy_adapter", "replug.busy_adapter_answers",
+                "replug adapter: pull the adapter, plug it back");
 
     usb_Cleanup();
     DONE();

@@ -85,6 +85,8 @@ def prepare(args) -> None:
             f.write(tifile.params_appvar(dict(sc.params, run=0)))
         steps.append(f"- [ ] {i:02d} `{sc.name}`: run `{bins[0][:-4]}`"
                      + (" (needs a USB peer)" if sc.needs_peer else ""))
+        if sc.hw_steps:
+            steps.append(f"  {sc.hw_steps}")
     with open(os.path.join(out, "CHECKLIST.md"), "w") as f:
         f.write("\n".join(steps) + "\n")
     print(f"bundle: {out} (see CHECKLIST.md)")

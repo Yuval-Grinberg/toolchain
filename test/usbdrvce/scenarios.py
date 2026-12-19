@@ -46,6 +46,9 @@ class Scenario:
     # Phase 7: expected failures on real hardware only, each with a reason
     # (hw/run_hw_tests.py merges it with xfail).
     hw_xfail: Dict[str, str] = field(default_factory=dict)
+    # What a person does for this scenario on a calculator: equipment and
+    # how to answer its prompts (hw/run_hw_tests.py prepare, CHECKLIST.md).
+    hw_steps: str = ""
 
     @property
     def needs_peer(self) -> bool:
@@ -583,7 +586,16 @@ ALL: List[Scenario] = [
         program="replug",
         factory=lambda: LoopbackDevice(),
         expected=["replug.enabled", "replug.busy_enabled", "replug.busy_enabled_answers",
-                  "replug.busy_disabled", "replug.busy_disabled_answers"],
+                  "replug.busy_disabled", "replug.busy_disabled_answers",
+                  "replug.busy_adapter", "replug.busy_adapter_answers"],
+        hw_steps=("Needs a USB device that enumerates (flash drive, keyboard, mouse) and a "
+                  "micro-USB OTG adapter for it. Start with nothing plugged into the "
+                  "calculator. At \"REQ plug\", plug the adapter with the device in. "
+                  "At \"REQ replug device\", unplug only the device from the adapter and "
+                  "plug it back, then press [enter]. At \"REQ replug adapter\", pull the "
+                  "adapter (with the device) out of the calculator and plug it back, then "
+                  "press [enter]. The program handles no USB events while a replug "
+                  "prompt waits: that is the case under test (B19)."),
         timeout_ms=20000,
     ),
     Scenario(
