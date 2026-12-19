@@ -676,6 +676,20 @@ usb_Init.nonDefaultStandardDescriptors:
 	ld	(hl), a	;0
 	ld	l, ti.usbCxImr-0x100
 	ld	(hl), a	;0
+	; Discard what the OS link or an earlier session left in the FIFOs, and
+	; its status, before unmasking it (B9).  The DEVCTRL soft reset above
+	; may do this on hardware; CEmu does not model it.
+	ld	l, ti.usbFifo0Csr+1-0x100
+	ld	b, 4
+usb_Init.resetFifo:
+	set	ti.bUsbFifoReset-8, (hl)
+	res	ti.bUsbFifoReset-8, (hl)
+.rept 4
+	inc	l	;next ti.usbFifoNCsr+1-$100
+.endr
+	djnz	usb_Init.resetFifo
+	ld	l, ti.usbFifoRxIsr-0x100
+	ld	(hl), ti.bmUsbFifoRxInts
 	ld	l, ti.usbFifoRxImr-0x100
 	ld	(hl), a	;0
 	ld	l, ti.usbFifoTxImr-0x100
@@ -3337,7 +3351,13 @@ _ParseInterfaceDescriptors.enter:
 ;  zf = ? | false
 _ExecuteDma:
 	ld	hl, (rootHub.child)
+	or	a, a			; cf = 0: nothing to do is not an error
+	bit	0, l			; no root device: status left from before
+	ret	nz			; usb_Init or a reset (B9)
 	call	usb_GetDeviceEndpoint.enter
+	inc	h
+	dec	h			; hl = 0: no such endpoint
+	ret	z
 	ld	l, endpoint.overlay.next
 	bit	0, (hl)
 	ret	nz
@@ -4567,13 +4587,22 @@ _HandleDevFifoInt:
 	pop	bc
 	ret	nz
 .endr
+	ld	l, ti.usbFifoRxImr-0x100	; RX status & enabled, as TX (B9)
+	ld	a, (hl)
+	cpl
 	ld	l, ti.usbFifoRxIsr-0x100
+	and	a, (hl)
+	ld	c, a
 .irp fifo, 0, 1, 2, 3
-	bit	ti.bUsbIntFifo\fifo\()Spk, (hl)
+	push	bc
+	bit	ti.bUsbIntFifo\fifo\()Spk, c
 	call	nz, _HandleFifo\fifo\()SpkInt
+	pop	bc
 	ret	nz
-	bit	ti.bUsbIntFifo\fifo\()Out, (hl)
+	push	bc
+	bit	ti.bUsbIntFifo\fifo\()Out, c
 	call	nz, _HandleFifo\fifo\()OutInt
+	pop	bc
 	ret	nz
 .endr
 	ld	l, ti.usbGisr-0x100

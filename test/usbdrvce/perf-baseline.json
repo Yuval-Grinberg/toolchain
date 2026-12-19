@@ -630,7 +630,7 @@
   "better": "lower"
  },
  "perf-6mhz/init/usb_init": {
-  "value": 190192.0,
+  "value": 190475.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -726,7 +726,7 @@
   "better": "lower"
  },
  "perf-flash10/init/usb_init": {
-  "value": 190768.0,
+  "value": 191051.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -1110,7 +1110,7 @@
   "better": "lower"
  },
  "perf/init/usb_init": {
-  "value": 190768.0,
+  "value": 191051.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
@@ -1290,7 +1290,7 @@
   "better": "lower"
  },
  "timing/usb_counter_skew_per_10ms": {
-  "value": 0.0,
+  "value": 9.0,
   "unit": "cycles",
   "tolerance": 0.0,
   "better": "lower"
