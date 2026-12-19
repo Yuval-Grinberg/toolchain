@@ -42,6 +42,43 @@ static char usbtest_log[4096];
 static size_t usbtest_log_len;
 static bool usbtest_log_started;
 
+/* The home screen holds 10 rows of 26 characters, and scrolling it from a
+ * program garbles the text. So the harness keeps the last rows itself and
+ * redraws them: rows 0-8 show the end of the log, wrapped at 26
+ * characters, and row 9 the prompt, if any. */
+#define USBTEST_COLS 26
+#define USBTEST_LOG_ROWS 9
+static char usbtest_screen[USBTEST_LOG_ROWS][USBTEST_COLS + 1];
+static uint8_t usbtest_screen_rows;
+
+static void usbtest_screen_line(const char *text) {
+    do {
+        size_t n = strlen(text);
+        if (n > USBTEST_COLS) {
+            n = USBTEST_COLS;
+        }
+        if (usbtest_screen_rows == USBTEST_LOG_ROWS) {
+            memmove(usbtest_screen[0], usbtest_screen[1], sizeof(usbtest_screen[0]) * (USBTEST_LOG_ROWS - 1));
+            usbtest_screen_rows--;
+        }
+        memcpy(usbtest_screen[usbtest_screen_rows], text, n);
+        usbtest_screen[usbtest_screen_rows++][n] = '\0';
+        text += n;
+    } while (*text);
+}
+
+static void usbtest_screen_draw(const char *prompt) {
+    os_ClrHomeFull();
+    for (uint8_t row = 0; row < usbtest_screen_rows; row++) {
+        os_SetCursorPos(row, 0);
+        os_PutStrFull(usbtest_screen[row]);
+    }
+    if (prompt) {
+        os_SetCursorPos(USBTEST_LOG_ROWS, 0);
+        os_PutStrFull(prompt);
+    }
+}
+
 /* Writes the buffered lines to UTLOG and to the screen. */
 static void usbtest_flush(void) {
     uint8_t handle;
@@ -58,12 +95,12 @@ static void usbtest_flush(void) {
     for (start = i = 0; i < usbtest_log_len; i++) {
         if (usbtest_log[i] == '\n') {
             usbtest_log[i] = '\0';
-            os_PutStrFull(usbtest_log + start);
-            os_NewLine();
+            usbtest_screen_line(usbtest_log + start);
             start = i + 1;
         }
     }
     usbtest_log_len = 0;
+    usbtest_screen_draw(NULL);
 }
 
 static void usbtest_printf(const char *format, ...);
@@ -120,8 +157,7 @@ static void usbtest_printf(const char *format, ...) {
 static void usbtest_wait_key_pump(const char *prompt, bool pump) {
     uint8_t key;
     usbtest_flush();
-    os_PutStrFull(prompt);
-    os_NewLine();
+    usbtest_screen_draw(prompt);
     while (os_GetCSC()) {
     }
     /* Debug builds: run_usb_tests.py --hw-mode presses [enter], again every
@@ -150,7 +186,7 @@ static void usbtest_request_pump(const char *line, bool pump) {
                   !strncmp(line, "replug", 6);
     usbtest_printf("REQ %s\n", line);
     if (manual) {
-        usbtest_wait_key_pump("[enter] when done", pump);
+        usbtest_wait_key_pump("ENTER when done", pump); /* no [ ]: 0x5B is theta in the OS font */
     }
 }
 

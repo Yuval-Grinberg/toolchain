@@ -9,6 +9,9 @@ of the debug console, and reads parameters from the AppVar **UTPARAM**
   `DONE`, a full 4 KB buffer), so slow output does not change the timings.
 - A `REQ` (plug, unplug, ...) shows a prompt: do what it says, then press
   [enter].
+- The screen shows the last 9 rows of the log (lines wrap at 26 characters)
+  and the prompt on the bottom row. It is redrawn at each blocking point,
+  because scrolling the home screen from a program garbles it.
 - The first line records the system: `NOTE hw os=... boot=... hwver=...
   type=...`. The calculator ID is not logged, nor the flash wait states:
   their port reads 0 from a program on hardware.
