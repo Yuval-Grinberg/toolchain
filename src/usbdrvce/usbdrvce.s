@@ -355,6 +355,7 @@ freeList32Align32:       .space 3
 freeList64Align256:      .space 3
 timerList:               .space 3
 timerArmed:              .space 1  ; non-zero while timer 2 match 1 may interrupt
+cxSetupResult:           .space 1  ; what the last setup wrote to the CX FIFO register
 resetList:               .space 3
 intrScheduled:           .space 3  ; interrupt endpoints linked into the periodic list
 .irp type, async, intr
@@ -4123,6 +4124,7 @@ _HandleCxSetupInt.success:
 _HandleCxSetupInt.return:
 	ld	hl, ti.mpUsbCxFifo
 	ld	(hl), a
+	ld	(cxSetupResult), a
 	ld	l, ti.usbCxIsr-0x100
 	ld	(hl), ti.bmUsbIntCxSetup
 	ret	z
@@ -4842,8 +4844,16 @@ _HandleCxOutInt:
 	ret
 
 _HandleCxEndInt:
+	; B21: on hardware the controller raises command end for a request
+	; without a data stage even when its setup was answered with STALL.
+	; Writing FIN then (a byte store, so the STALL bit goes back to 0)
+	; completed the status stage: the host saw a refused request accepted.
+	ld	a, (cxSetupResult)
+	and	a, ti.bmCxFifoStall
+	jr	nz, _HandleCxEndInt.stalled
 	ld	l, ti.usbCxFifo-0x100
 	ld	(hl), ti.bmCxFifoFin
+_HandleCxEndInt.stalled:
 	ld	l, ti.usbCxIsr-0x100
 	ld	(hl), ti.bmUsbIntCxEnd
 	cp	a, a
