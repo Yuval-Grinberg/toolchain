@@ -5057,6 +5057,14 @@ _HandleOvercurrInt:
 _HandleAPlugRemovedInt:
 _HandleBPlugRemovedInt:
 	ld	(hl), (ti.bmUsbIntAPlugRemoved | ti.bmUsbIntBPlugRemoved) >> 8
+	; A replug between two calls to usb_HandleEvents (B19): the port-change
+	; handler, which runs first, has already disconnected the old device and
+	; made the new one the root child. With something connected now, leave
+	; it alone; the port-change interrupt reports any later disconnect.
+	ld	a, (ti.mpUsbPortStsCtrl)
+	cpl
+	and	a, ti.bmUsbCurConnSts
+	ret	z
 
 ; Output:
 ;  af = ?

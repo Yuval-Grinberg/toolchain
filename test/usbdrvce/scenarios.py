@@ -582,11 +582,8 @@ ALL: List[Scenario] = [
         name="replug",
         program="replug",
         factory=lambda: LoopbackDevice(),
-        expected=["replug.enabled", "replug.busy_enabled", "replug.busy_disabled"],
-        xfail={
-            "replug.busy_enabled": "B19",
-            "replug.busy_disabled": "B19",
-        },
+        expected=["replug.enabled", "replug.busy_enabled", "replug.busy_enabled_answers",
+                  "replug.busy_disabled", "replug.busy_disabled_answers"],
         timeout_ms=20000,
     ),
     Scenario(

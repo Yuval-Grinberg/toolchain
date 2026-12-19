@@ -6,7 +6,13 @@
  *   replug.busy_enabled  the device was enabled before the replug
  *   replug.busy_disabled the device was disabled (usb_DisableDevice) first
  * Expected each time: DISCONNECTED for the old device, then CONNECTED and
- * ENABLED for the new one (the handler resets it on CONNECTED).
+ * ENABLED for the new one (the handler resets it on CONNECTED), and the new
+ * device answers a request.
+ *
+ * B19: the unplug also raises an OTG plug-removed interrupt, handled after
+ * the port change in the same usb_HandleEvents pass. It disconnected the
+ * root child, by then the new device: events XCX, or CX after
+ * usb_DisableDevice, and no device.
  */
 #include "usbtest.h"
 
@@ -53,7 +59,7 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
     return USB_SUCCESS;
 }
 
-static void busy_replug(const char *id) {
+static void busy_replug(const char *id, const char *answer_id) {
     order_len = 0;
     order[0] = '\0';
     enabled = false;
@@ -61,13 +67,23 @@ static void busy_replug(const char *id) {
     usbtest_spin_cycles(300 * 48000UL); /* busy: no usb_HandleEvents */
     usbtest_wait(&enabled, 2000);
     NOTE("%s: events %s", id, order);
+    if (enabled && device) {
+        usb_device_descriptor_t desc;
+        size_t length = 0;
+        usb_error_t error = usb_GetDeviceDescriptor(device, &desc, sizeof(desc), &length);
+        CHECK(answer_id, error == USB_SUCCESS && length == sizeof(desc),
+              "GET_DESCRIPTOR -> %d, %u bytes", error, (unsigned)length);
+    } else {
+        FAIL(answer_id, "no enabled device");
+    }
     for (uint8_t i = 0; i < order_len; i++) {
         NOTE("%s: %c with PORTSC %c%c%c%c (CCS CSC PE PEC)", id, order[i],
              portsc[i] & 1 ? '1' : '0', portsc[i] & 2 ? '1' : '0', portsc[i] & 4 ? '1' : '0',
              portsc[i] & 8 ? '1' : '0');
     }
-    CHECK(id, enabled && device && strchr(order, 'X') && strchr(order, 'C'),
-          "events \"%s\" (X disconnected, C connected, E enabled)", order);
+    CHECK(id, enabled && device && !strcmp(order, "XCE"),
+          "events \"%s\", expected \"XCE\" (X disconnected, C connected, E enabled, "
+          "D disabled)", order);
 }
 
 int main(void) {
@@ -78,14 +94,14 @@ int main(void) {
     usbtest_wait(&enabled, 3000);
     CHECK("replug.enabled", enabled && device, "no ENABLED event");
 
-    busy_replug("replug.busy_enabled");
+    busy_replug("replug.busy_enabled", "replug.busy_enabled_answers");
 
     if (device) {
         disabled = false;
         usb_DisableDevice(device);
         usbtest_wait(&disabled, 500);
     }
-    busy_replug("replug.busy_disabled");
+    busy_replug("replug.busy_disabled", "replug.busy_disabled_answers");
 
     usb_Cleanup();
     DONE();
