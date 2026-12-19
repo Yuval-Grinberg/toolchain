@@ -3767,7 +3767,9 @@ _RetireTransfers.failed:
 	bit_mask	endpoint.flags.freed, (ix + (endpoint.flags - endpoint))
 _RetireTransfers.dangling:
 	jr	nz, _FlushEndpoint.dangling
-	ld	iy, (ix + (endpoint.first - endpoint))
+	; _RetireFirstTransfer moved endpoint.first past the failed transfer and
+	; returned it in iy: requeue it from there instead of from the dummy.
+	ld	(ix + (endpoint.first - endpoint)), iy
 	ld	(ix + (endpoint.overlay.next - endpoint)), iy
 	ld	(ix + (endpoint.overlay.altNext - endpoint)), iy
 _RetireTransfers.restart:

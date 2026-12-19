@@ -610,15 +610,7 @@ ALL: List[Scenario] = [
                   "ctrl.stall_is_failed", "ctrl.pipe_usable_after_stall", "ctrl.in_short_transferred",
                   "ctrl.schedule", "ctrl.nak_pending", "ctrl.unplug_no_device", "ctrl.disconnected",
                   "ctrl.replugged"],
-        xfail={
-            "<scenario>": "B10",
-            "ctrl.one_error_retries_2": "B10",
-            "ctrl.retries_1_allows_one_retry": "B10, then D8 (documented reading)",
-            "ctrl.retries_is_total_attempts": "B10",
-            "ctrl.last_attempt_succeeds": "B10",
-            "ctrl.retries_0_is_forever": "B10",
-            "ctrl.retry_forever": "B10",
-        },
+        xfail={"ctrl.retries_1_allows_one_retry": "D8 (documented reading; code counts attempts)"},
     ),
     Scenario(
         name="event",
@@ -654,7 +646,6 @@ ALL: List[Scenario] = [
                   "bulk.peer_got_each_byte_once"],
         post_check=_bulk_post_check,
         xfail={
-            "<scenario>": "B10 (retry after a transaction error hangs)",
             "bulk.host_clear_halt_idle": "B17",
             "bulk.echo_after_halt_clear": "B17",
             "bulk.host_halt_pending_refused": "B17",
