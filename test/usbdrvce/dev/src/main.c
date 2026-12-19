@@ -159,7 +159,13 @@ static void halt_and_clear(usb_endpoint_t out, usb_endpoint_t in) {
         CHECK("dev.bulk_after_clear_halt", error == USB_SUCCESS && sent == pending_length,
               "stale receive: -> %d, %u bytes", error, (unsigned)sent);
     } else {
-        CHECK("dev.bulk_after_clear_halt", echo(out, in, ECHOES), "echo failed");
+        /* Three echoes: the first would get a packet left from the halt
+         * (B20), the next two need the data toggle released (B22). */
+        unsigned n = 0;
+        while (n < 3 && echo(out, in, n)) {
+            n++;
+        }
+        CHECK("dev.bulk_after_clear_halt", n == 3, "%u of 3 echoes", n);
     }
 
 }

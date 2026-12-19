@@ -1696,9 +1696,7 @@ usb_ClearEndpointHalt.device:
 	ld	a, (hl)
 	or	a, (ti.bmUsbEpReset | ti.bmUsbEpStall) >> 8
 	djnz	usb_ClearEndpointHalt.set
-	and	a, ~ ti.bmUsbEpStall >> 8
-	ld	(hl), a
-	ret
+	jp	_ClearEndpointStall
 usb_ClearEndpointHalt.set:
 	and	a, ~ ti.bmUsbEpReset >> 8
 	ld	(hl), a
@@ -4104,10 +4102,7 @@ assert (~ENDPOINT_HALT_FEATURE)
 	jp	nz, _HandleCxSetupInt.unhandled
 	call	_HandleCxSetupInt.lookupEndpoint
 	jp	z, _HandleCxSetupInt.unhandled
-	ld	a, (hl)
-	or	a, ti.bmUsbEpReset >> 8
-	and	a, ~ ti.bmUsbEpStall >> 8
-	ld	(hl), a
+	call	_ClearEndpointStall
 	jr	_HandleCxSetupInt.handled
 _HandleCxSetupInt.notClearFeature:
 	dec	b
@@ -4371,6 +4366,43 @@ _HandleCxSetupInt.min:
 	ld	l, ti.usbCxFifo-0x100
 	set	ti.bCxFifoClr, (hl)
 	jp	_HandleCxSetupInt.unhandled
+
+; Clears a device-role endpoint's halt, from the host's CLEAR_FEATURE or
+; usb_ClearEndpointHalt.  It resets the data toggle, which the controller
+; does not release by itself (Linux fotg210-udc writes RESET_TSEQ and then
+; clears it), so it is written 1 and then 0: left at 1 the endpoint would
+; expect DATA0 for every packet (B22).  It also resets the endpoint's FIFO:
+; on hardware a packet the host sent while the endpoint was STALLed stays in
+; it and was delivered after the clear (B20).  Whether the FIFO reset bit
+; clears itself is undocumented (Linux only writes 1), so it is written 1
+; and then 0 too.  usb_Init maps endpoint n to FIFO n-1; endpoints 5-8 have
+; none.
+; Input:
+;  hl = endpoint register+1 (_HandleCxSetupInt.lookupEndpointRegister)
+; Output:
+;  hl = endpoint register+1
+; Destroys:
+;  af
+_ClearEndpointStall:
+	ld	a, (hl)
+	or	a, ti.bmUsbEpReset >> 8
+	and	a, ~ ti.bmUsbEpStall >> 8
+	ld	(hl), a
+	and	a, ~ ti.bmUsbEpReset >> 8
+	ld	(hl), a
+assert (ti.usbOutEp1 & 0x1C == 0) & (ti.usbInEp1 & 0x1C == 0)
+	ld	a, l
+	and	a, 0x1C ; (endpoint-1)*4, for IN and OUT
+	cp	a, 4 << 2
+	ret	nc
+	push	hl
+	add	a, ti.usbFifo0Csr+1-0x100
+	ld	l, a
+	set	ti.bUsbFifoReset-8, (hl)
+	res	ti.bUsbFifoReset-8, (hl)
+	pop	hl
+	ret
+
 ; Input:
 ;  e = endpoint address
 ; Output:
