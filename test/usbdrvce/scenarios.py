@@ -742,10 +742,6 @@ def msd_image() -> bytes:
     return bytes(image)
 
 
-M3 = ("M3: msddrvce leaves its control-request timeout running; it fires 1 s later "
-      "(F4) and its error aborts the msddrvce call then running (decision pending)")
-
-
 def _msd_device():
     fd, path = tempfile.mkstemp(prefix="usbtest-msd-", suffix=".img")
     with os.fdopen(fd, "wb") as f:
@@ -1062,11 +1058,6 @@ ALL: List[Scenario] = [
         params={"bw": 1},
         expected=["msd.open", "msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
                   "msdbw.write_by_8_intact", "msdbw.write_by_1_intact"],
-        # M3: msddrvce never stops its 1 s control-request timer; with F4's
-        # working timers it fires during the reads and its error aborts them.
-        # (the last run, after msddrvce has recovered, passes)
-        xfail={t: M3 for t in ("msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
-                               "msdbw.write_by_8_intact")},
         timeout_ms=300000,
     ),
     Scenario(
