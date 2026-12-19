@@ -21,6 +21,8 @@ from cemu_usb_peer.hub import Hub
 from cemu_usb_peer.protocol import TransferStatus
 from cemu_usb_peer.protocol import TransferType
 
+import perf
+
 
 @dataclass
 class Scenario:
@@ -439,7 +441,13 @@ def _send_link_file(ctx, run):
     path = os.path.join(ctx.workdir, f"{ctx.scenario}-UOSLINK.8xv")
     with open(path, "wb") as f:
         f.write(make_8xv("UOSLINK", OS_LINK_TEXT))
+    # P-os: emulated time for the OS to take the file over its own link,
+    # compared between scenarios (os-none never ran the library). send-file
+    # runs the emulator in 10 ms steps until the transfer ends, then 100 ms.
+    start = ctx.stats()[0]
     ctx.h.send(path)
+    ms = round((ctx.stats()[0] - start) / 48000) - 100
+    ctx.metrics.append(perf.Metric(ctx.scenario, "os/link_send_ms", ms, "ms", 0.1))
     ctx.h.run(3000)
 
 
@@ -718,6 +726,15 @@ ALL: List[Scenario] = [
         timeout_ms=30000,
     ),
     Scenario(
+        # P-os control: the same OS link send when the library never ran.
+        name="os-none",
+        program="os",
+        params={"mode": 3},
+        runs=2,
+        between_runs=_send_link_file,
+        expected=["os.link_after_cleanup"],
+    ),
+    Scenario(
         # R5: the OS link works after usb_Init/usb_Cleanup with nothing attached.
         name="os-idle",
         program="os",
@@ -756,7 +773,8 @@ ALL: List[Scenario] = [
         factory=lambda: LoopbackDevice(nak_when_empty=True),
         expected=["perf.init", "perf.enabled", "perf.configured", "perf.bulk_in_64",
                   "perf.bulk_in_512", "perf.bulk_in_4096", "perf.bulk_in_20480",
-                  "perf.bulk_in_21504", "perf.reset_pulse_at_least_50ms",
+                  "perf.bulk_in_21504", "perf.heap_in_64_done", "perf.heap_in_21504_done",
+                  "perf.reset_pulse_at_least_50ms",
                   "perf.reset_recovery_at_least_10ms", "perf.set_address_recovery_at_least_2ms"],
         post_check=_perf_post_check,
         timeout_ms=60000,

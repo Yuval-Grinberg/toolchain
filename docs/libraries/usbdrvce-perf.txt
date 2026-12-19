@@ -32,3 +32,14 @@ usb_Init()                                    113 bytes
 enumerating a device (in usb_HandleEvents())  267 bytes
 a blocking bulk transfer                      474 bytes
 ============================================  =========
+
+Memory blocks taken, with the default flags (after usb_Init() 371 32-byte and 62 64-byte blocks are free); a completed transfer gives its blocks back:
+
+===========================================  =======  =======  =====
+What                                         32-byte  64-byte  Bytes
+===========================================  =======  =======  =====
+a device, with its endpoint 0 (enumeration)  3        1        160
+usb_SetConfiguration() (two bulk endpoints)  2        2        192
+a pending 64-byte bulk transfer              1        0        32
+a pending 21 KiB bulk transfer               2        0        64
+===========================================  =======  =======  =====
