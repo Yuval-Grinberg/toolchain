@@ -23,6 +23,9 @@ static usb_device_t device;
 static volatile bool enabled, disabled;
 static char order[16];
 static uint8_t order_len;
+/* Events of interrupts that usb_Init leaves masked or not enabled (device
+ * Idle, OTG B session end): CEmu raises B session end on every replug. */
+static unsigned masked_events;
 static uint8_t portsc[16]; /* PORTSC bits 0-3 (CCS CSC PE PEC) at each event */
 
 #define PORTSC (*(volatile uint8_t *)0xE20030)
@@ -48,6 +51,10 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
         case USB_DEVICE_DISCONNECTED_EVENT:
             c = 'X';
             device = NULL;
+            break;
+        case USB_DEVICE_IDLE_INTERRUPT:
+        case USB_B_SESSION_END_INTERRUPT:
+            masked_events++;
             break;
         default:
             break;
@@ -138,6 +145,8 @@ int main(void) {
     busy_replug("replug.busy_adapter", "replug.busy_adapter_answers",
                 "replug adapter: pull the adapter, plug it back");
 
+    CHECK("replug.no_masked_events", masked_events == 0,
+          "%u events of masked interrupts (Idle, B session end)", masked_events);
     usb_Cleanup();
     DONE();
     return 0;

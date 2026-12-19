@@ -4781,10 +4781,20 @@ _HandleDevDevInt:
 	call	nz, _HandleDev\type\()Int
 	ret	nz
 .endr
-	inc	l	;ti.usbDevIsr+1-$100
+	; Only interrupts that usb_Init enabled are handled, as in the FIFO group:
+	; Idle is masked, so its status stays pending and is never dispatched,
+	; whatever else is pending with it.  (The first byte has no masked bit.)
+	ld	l, ti.usbDevImr+1-0x100
+	ld	a, (hl)
+	cpl
+	ld	l, ti.usbDevIsr+1-0x100
+	and	a, (hl)
+	ld	c, a
 .irp type, DmaErr, Idle, Wakeup
-	bit	ti.bUsbIntDev\type\()-8, (hl)
+	push	bc
+	bit	ti.bUsbIntDev\type\()-8, c
 	call	nz, _HandleDev\type\()Int
+	pop	bc
 	ret	nz
 .endr
 	ld	l, ti.usbGisr-0x100
@@ -4793,10 +4803,19 @@ _HandleDevDevInt:
 	jp	_DispatchEvent
 
 _HandleOtgInt:
+	; Only enabled interrupts are handled: B session end is not enabled, so
+	; it is never dispatched (CEmu raises it on every replug).  (Every bit of
+	; the second byte is enabled.)
+	ld	l, ti.usbOtgIer
+	ld	a, (hl)
 	ld	l, ti.usbOtgIsr
+	and	a, (hl)
+	ld	c, a
 .irp type, BSrpComplete, ASrpDetect, AVbusErr, BSessEnd
-	bit	ti.bUsbInt\type\(), (hl)
+	push	bc
+	bit	ti.bUsbInt\type\(), c
 	call	nz, _Handle\type\()Int
+	pop	bc
 	ret	nz
 .endr
 	inc	l	;ti.usbOtgIsr+1
