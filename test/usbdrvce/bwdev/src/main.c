@@ -14,6 +14,13 @@
  *      path); answered from the reference pattern.
  *   4. vendor OUT 0x40/0x12, no data: done.
  *
+ * Param "sync" 1 (bw-dev-4m): before streaming, the host polls the ready
+ * request (vendor IN 0xC0/0x13, stream.h) until the first transfer is
+ * queued; then every chunk is timed.  Param "work" 1: a unit of app work
+ * runs between usb_HandleEvents calls, and its rate against its idle rate
+ * is reported as headroom.  With sym_freeList* params the free pool blocks
+ * are compared before and after the streams (bwdev.pool_intact).
+ *
  * The real figure is the host's (time on the bus side); the calculator
  * reports its own: OUT from the first chunk's completion to the last (the
  * first chunk is not counted: it waits for the host to start), IN from the
@@ -26,6 +33,7 @@
 
 #include "usbtest.h"
 #include "test_device.h"
+#include "stream.h"
 
 #define CHUNK 4096
 #define WAIT_MS 60000
@@ -42,6 +50,9 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
     } else if (event == USB_DEFAULT_SETUP_EVENT) {
         const usb_control_setup_t *setup = event_data;
         usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
+        if (stream_setup(setup, host)) {
+            return USB_IGNORE;
+        }
         if (setup->bmRequestType == (USB_DEVICE_TO_HOST | USB_VENDOR_REQUEST) &&
             setup->bRequest == 0x11 && setup->wLength <= CHUNK) {
             ctrl_count++;
@@ -79,23 +90,22 @@ static usb_error_t slot_handler(usb_endpoint_t endpoint, usb_transfer_status_t s
     return USB_SUCCESS;
 }
 
-/* Cycles spent inside usb_HandleEvents while streaming: the library's
- * work (and any interrupt that lands in it); the rest of a stream's time is
- * the wait loop, which is nearly all waiting for the host. */
-static uint32_t handle_cycles;
-
+/* Cycles spent inside usb_HandleEvents while streaming
+ * (stream_handle_cycles): the library's work (and any interrupt that lands
+ * in it); the rest of a stream's time is the wait loop, which is nearly all
+ * waiting for the host.  Each completed wait adds to the stream's time. */
 static bool wait_slot(unsigned slot) {
     uint32_t start = usb_GetCycleCounter();
     while (!slot_done[slot]) {
-        uint32_t t0 = usbtest_now();
-        usb_error_t error = usb_HandleEvents();
-        handle_cycles += usbtest_now() - t0;
-        if (error != USB_SUCCESS || usbtest_ms_since(start) >= WAIT_MS) {
+        if (stream_events() != USB_SUCCESS || usbtest_ms_since(start) >= WAIT_MS) {
             return false;
         }
     }
+    stream_clock_mark();
     return slot_status[slot] == USB_TRANSFER_COMPLETED && slot_length[slot] == CHUNK;
 }
+
+static bool sync;
 
 static bool schedule(usb_endpoint_t ep, unsigned slot) {
     slot_done[slot] = false;
@@ -106,8 +116,9 @@ static bool schedule(usb_endpoint_t ep, unsigned slot) {
 /* Receives `chunks` chunks; returns how many arrived intact and in order. */
 static unsigned receive_stream(usb_endpoint_t out, unsigned chunks, uint32_t *cycles) {
     unsigned good = 0, n;
-    uint32_t first = 0;
     bool ok = schedule(out, 0) && (chunks < 2 || schedule(out, 1));
+    stream_clock_start();
+    stream_ready = ok;  /* the host may start now (sync) */
     for (n = 0; ok && n < chunks; n++) {
         unsigned slot = n & 1;
         uint8_t *chunk = ring[slot];
@@ -116,8 +127,8 @@ static unsigned receive_stream(usb_endpoint_t out, unsigned chunks, uint32_t *cy
                  (unsigned)slot_length[slot]);
             break;
         }
-        if (!n) {
-            first = usbtest_now();
+        if (!n && !sync) {
+            stream_clock_start();  /* the first chunk waited for the host */
         }
         if (chunk[0] == (uint8_t)n && chunk[1] == (uint8_t)(n >> 8) &&
             !memcmp(chunk + 2, reference + 2, CHUNK - 2)) {
@@ -129,14 +140,15 @@ static unsigned receive_stream(usb_endpoint_t out, unsigned chunks, uint32_t *cy
             ok = schedule(out, slot);
         }
     }
-    *cycles = usbtest_now() - first;
+    stream_ready = 0;
+    *cycles = stream_elapsed;
     return good;
 }
 
 /* Sends `chunks` chunks; returns how many completed. */
 static unsigned send_stream(usb_endpoint_t in, unsigned chunks, uint32_t *cycles) {
     unsigned sent = 0, n;
-    uint32_t start = usbtest_now();
+    stream_clock_start();
     for (n = 0; n < chunks; n++) {
         unsigned slot = n & 1;
         if (n >= 2) {
@@ -151,6 +163,9 @@ static unsigned send_stream(usb_endpoint_t in, unsigned chunks, uint32_t *cycles
         if (!schedule(in, slot)) {
             break;
         }
+        if (n == 1 || chunks == 1) {
+            stream_ready = 1;  /* both slots queued: the host may read (sync) */
+        }
     }
     for (; sent < n; sent++) {
         if (!wait_slot(sent & 1)) {
@@ -159,25 +174,32 @@ static unsigned send_stream(usb_endpoint_t in, unsigned chunks, uint32_t *cycles
             break;
         }
     }
-    *cycles = usbtest_now() - start;
+    stream_ready = 0;
+    *cycles = stream_elapsed;
     return sent;
-}
-
-static uint32_t bytes_per_second(uint32_t bytes, uint32_t cycles) {
-    return (uint32_t)((uint64_t)bytes * 48000000 / (cycles ? cycles : 1));
 }
 
 int main(void) {
     usb_error_t error;
     uint32_t cycles;
     unsigned chunks, got;
+    unsigned list32, list64, free32 = 0, free64 = 0;
+    uint32_t idle_rate = 0;
 
     NOTE("start");
     chunks = usbtest_param("kib", 64) / 4;
+    sync = usbtest_param("sync", 0);
+    stream_work = usbtest_param("work", 0);
+    list32 = usbtest_param("sym_freeList32Align32", 0);
+    list64 = usbtest_param("sym_freeList64Align256", 0);
     make_reference();
     usbtest_stopwatch_start();
     error = usb_Init(handler, NULL, &standard, USB_DEFAULT_INIT_FLAGS);
     CHECK("bwdev.init", error == USB_SUCCESS, "usb_Init -> %d", error);
+    if (stream_work) {
+        idle_rate = stream_idle_rate(300);
+        METRIC_TOL("bwdev/idle_work_per_s", idle_rate, "units/s", "1.0");
+    }
     REQUEST("plug");
     usbtest_wait(&configured, WAIT_MS);
     CHECK("bwdev.configured", configured, "no HOST_CONFIGURE event");
@@ -188,31 +210,52 @@ int main(void) {
 
         /* BW-cpu for the device role (CEmu): the library's cycles per
          * stream, from the profile (usbtest_profile is a no-op on hardware) */
+        if (list32 && list64) {
+            free32 = stream_pool_free(list32);
+            free64 = stream_pool_free(list64);
+        }
         usbtest_profile(true, "dev_out");
-        handle_cycles = 0;
+        stream_handle_cycles = stream_work_units = 0;
         got = receive_stream(out, chunks, &cycles);
         usbtest_profile(false, "dev_out");
         CHECK("bwdev.out_intact", got == chunks, "%u of %u chunks", got, chunks);
-        METRIC_TOL("bwdev/out_Bps", bytes_per_second((chunks - 1) * CHUNK, cycles), "B/s",
+        METRIC_TOL("bwdev/out_Bps",
+                   stream_bytes_per_second((sync ? chunks : chunks - 1) * CHUNK, cycles), "B/s",
                    "1.0");
         METRIC_TOL("bwdev/out_handle_events_permille",
-                   (uint32_t)((uint64_t)handle_cycles * 1000 / (cycles ? cycles : 1)),
-                   "permille", "1.0");
+                   stream_permille(stream_handle_cycles, cycles), "permille", "1.0");
+        if (stream_work) {
+            METRIC_TOL("bwdev/out_headroom_permille",
+                       stream_headroom_permille(idle_rate, stream_work_units, cycles),
+                       "permille", "1.0");
+        }
 
         usbtest_profile(true, "dev_in");
-        handle_cycles = 0;
+        stream_handle_cycles = stream_work_units = 0;
         got = send_stream(in, chunks, &cycles);
         usbtest_profile(false, "dev_in");
         CHECK("bwdev.in_sent", got == chunks, "%u of %u chunks", got, chunks);
-        METRIC_TOL("bwdev/in_Bps", bytes_per_second(chunks * CHUNK, cycles), "B/s", "1.0");
+        METRIC_TOL("bwdev/in_Bps", stream_bytes_per_second(chunks * CHUNK, cycles), "B/s", "1.0");
         METRIC_TOL("bwdev/in_handle_events_permille",
-                   (uint32_t)((uint64_t)handle_cycles * 1000 / (cycles ? cycles : 1)),
-                   "permille", "1.0");
+                   stream_permille(stream_handle_cycles, cycles), "permille", "1.0");
+        if (stream_work) {
+            METRIC_TOL("bwdev/in_headroom_permille",
+                       stream_headroom_permille(idle_rate, stream_work_units, cycles),
+                       "permille", "1.0");
+        }
 
         usbtest_wait(&finished, WAIT_MS);
         CHECK("bwdev.host_finished", finished, "%u vendor INs, no done request",
               ctrl_count);
         METRIC("bwdev/vendor_in_count", ctrl_count, "requests");
+        usbtest_pump(100);  /* the done request's status stage */
+        if (list32 && list64) {
+            /* Every transfer and control request is done: the pools must be
+             * as they were before the streams. */
+            unsigned now32 = stream_pool_free(list32), now64 = stream_pool_free(list64);
+            CHECK("bwdev.pool_intact", now32 == free32 && now64 == free64,
+                  "free 32/64-byte blocks %u/%u, %u/%u before", now32, now64, free32, free64);
+        }
     }
     usbtest_pump(100);
     usb_Cleanup();

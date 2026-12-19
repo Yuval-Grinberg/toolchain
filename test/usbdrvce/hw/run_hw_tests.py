@@ -123,7 +123,8 @@ def prepare(args) -> None:
                      + (" (needs a USB peer)" if sc.needs_peer else ""))
         if sc.hw_steps:
             steps.append(f"  {sc.hw_steps}")
-    if any(sc.name in ("dev", "dev-halt", "srl-device", "os-device", "bw-dev", "bw-dev-burst")
+    if any(sc.name in ("dev", "dev-halt", "srl-device", "os-device", "bw-dev", "bw-dev-burst",
+                       "bw-dev-4m", "bw-dev-4m-work", "frames", "frames-work")
            for sc in _scenarios(args.select or H_CORE)):
         for rel in PC_FILES:
             src, dst = os.path.join(TESTS, rel), os.path.join(out, "pc", rel)
