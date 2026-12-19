@@ -202,6 +202,38 @@ def _bwdev_rate(nbytes: int, ms: int) -> str:
     return f"{nbytes * 1000 // ms} B/s" if ms > 0 else "too fast to time"
 
 
+_stale_first_results: dict = {}
+
+
+def _stale_fifo_script(host):
+    """Host side of stale-fifo: configure, then one bulk OUT packet to
+    endpoint 2, which the calculator never schedules a transfer for."""
+    r = host.results
+    _stale_first_results.clear()
+    _stale_first_results.update(r)
+    host.results = r = _stale_first_results  # read again by the second host
+    device, config = yield from host.enumerate(address=5)
+    status = yield from host.set_configuration(1)
+    r["host.enumerated"] = (device is not None and status == TransferStatus.COMPLETED, status)
+    # The calculator never takes it: no completion to wait for.
+    yield from host.bulk_out(2, bytes(range(64)), timeout_ms=200)
+
+
+def _stale_fresh_script(host):
+    """Second host of stale-fifo: 16 bytes of 0xA5 to endpoint 2, then a
+    64-byte packet nobody takes before the host goes away (the unplug race).
+    The post-check reads the last host: it carries the first one's results."""
+    r = host.results
+    r.update(_stale_first_results)
+    device, config = yield from host.enumerate(address=6)
+    status = yield from host.set_configuration(1)
+    r["host.fresh_enumerated"] = (device is not None and status == TransferStatus.COMPLETED,
+                                  status)
+    yield from host.bulk_out(2, bytes([0xA5] * 16), timeout_ms=3000)
+    yield from host.sleep(50)
+    yield from host.bulk_out(2, bytes(range(64)), timeout_ms=200)
+
+
 def _bwdev_script(host, kib: int):
     """Host side of BW-dev (bwdev/src/main.c): kib KiB OUT then IN in 4 KiB
     chunks, then 64-byte vendor INs, then the done request. Rates are timed
@@ -781,6 +813,28 @@ ALL: List[Scenario] = [
         # the OS link raised OUT FIFO status), fixed in CEmu 47eb0a88. The
         # test stays as a guard; real hardware is checked separately.
         expected=["stale.no_fifo_events_unplugged", "stale.survived"],
+    ),
+    Scenario(
+        # B9 for real: a bulk OUT packet nobody takes stays in FIFO 1 while
+        # the host goes away and the library restarts (device role).
+        name="stale-fifo",
+        program="stale",
+        params={"mode": 1},
+        factory=lambda: Host(_stale_fifo_script),
+        factories={"fresh": lambda: Host(_stale_fresh_script)},
+        post_check=_dev_post_check,
+        # B9: usb_Init keeps the packet and its OUT status, and the first
+        # usb_HandleEvents hands the status to _ExecuteDma, which looks up an
+        # endpoint of the absent root device (rootHub.child is 0x010101) and
+        # reads ROM bytes as the endpoint table. It survives only because of
+        # what those bytes are. The next bus reset clears the FIFOs, so the
+        # data never reaches a transfer (dev_first_transfer_gets_new_data).
+        xfail={"stale.dev_init_clears_status": "B9 (FIFO status kept by usb_Init)"},
+        expected=["stale.dev_init", "stale.dev_configured", "stale.dev_packet_left",
+                  "stale.dev_init_clears_status", "stale.dev_events_after_reinit",
+                  "stale.dev_first_transfer_gets_new_data", "stale.dev_unplug_race",
+                  "stale.survived",
+                  "host.enumerated", "host.fresh_enumerated"],
     ),
     Scenario(
         name="init",
