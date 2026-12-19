@@ -554,7 +554,6 @@ SCHED_FS_TESTS = [
     'sched.fs_interval2_matches_model',
     'sched.fs_interval4_matches_model',
 ]
-SCHED_B23 = "B23: replaced bulk/control endpoints are freed only when the device goes away"
 
 
 def _sched_post_check(ctx):
@@ -1087,8 +1086,7 @@ ALL: List[Scenario] = [
         factories={"full": lambda: Device()},
         params={"low": 0},
         post_check=_sched_post_check,
-        # B13 and B15 (master's hangs here) are fixed on this branch.
-        xfail={"sched.replaced_endpoints_freed": SCHED_B23},
+        # B13, B15 and B23 (failures on master) are fixed on this branch.
         expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
                   "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
                  + [f"sched.fs_{n}_matches_model" for n in
@@ -1102,9 +1100,6 @@ ALL: List[Scenario] = [
         factories={"low": lambda: Device(device_desc=device_descriptor(mps0=8), speed=Speed.LOW)},
         params={"low": 1},
         post_check=_sched_post_check,
-        xfail={
-            "sched.replaced_endpoints_freed": SCHED_B23,
-        },
         expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
                   "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
                  + [f"sched.ls_{n}_matches_model" for n in
