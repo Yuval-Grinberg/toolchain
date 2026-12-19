@@ -41,6 +41,30 @@ python3 -m unittest discover -s harness/tests                        # harness u
 
 The exit status is 0 when every test passed or failed as expected.
 
+`-k` selects every scenario whose name contains the text, so `-k bw` runs
+all the bandwidth scenarios. Pass `--build` after switching branches or
+rebuilding the library: the runner otherwise reuses the test programs
+already built in each directory, and binaries built against another
+version of the headers fail in misleading ways. `--rom` and `--clibs` can
+be given instead of `AUTOTESTER_ROM` and the default `../../clibs.8xg`.
+
+## Scenarios
+
+| Group | Scenarios | What they cover |
+|---|---|---|
+| Basics | `init`, `enum`, `replug`, `event`, `timer`, `example-timer` | init and cleanup, enumeration, unplug and replug, event and timer semantics |
+| Transfers | `ctrl`, `bulk`, `intr` | control, bulk and interrupt transfers, errors and retries, interrupt polling |
+| Periodic bandwidth | `sched-fs`, `sched-ls` | which full- and low-speed configurations `usb_SetConfiguration()` accepts |
+| Hubs | `hub` | devices behind a hub, hub events |
+| Device role | `dev`, `dev-dma`, `dev-halt`, `stale`, `stale-fifo` | the calculator as a device under a scripted host |
+| Drivers | `msd`, `srl-host`, `srl-device` | msddrvce and srldrvce on top of usbdrvce |
+| OS | `os-none`, `os-idle`, `os-host`, `os-device`, `hwcheck` | the OS's own link working after the program exits; OS entry points the library calls |
+| Performance | `perf`, `perf-6mhz`, `perf-flash10`, `timing` | costs, enumeration timeline, stack and heap use; `timing` checks the harness |
+| Bandwidth | `bw-bulk`, `bw-queue`, `bw-ctrl`, `bw-mix`, `bw-dev`, `msd-bw`, `srl-bw` | throughput in both roles and through the drivers |
+
+Each scenario names its program directory (`program=` in `scenarios.py`);
+several scenarios can share one program with different parameters.
+
 ## Timing and metrics
 
 A test reports a measurement as `METRIC <id> <value> <unit>`. The macros for
@@ -71,13 +95,24 @@ compares the metrics with `perf-baseline.json`. Each entry there has a value, a
 unit, a tolerance and a direction (`lower` or `higher` is better).
 
 * **`--perf`:** fails the run on any metric worse than its tolerance allows.
-* **`--update-baseline`:** records the current values. Check the diff before
-  committing it.
+* **`--update-baseline`:** records the current values of *every* metric of
+  the run, including report-only ones that moved for unrelated reasons.
+  Review the diff, and keep only the entries the change explains: revert
+  the rest, or copy single values from `metrics.json` into the baseline by
+  hand.
 
 The performance tables of `docs/libraries/usbdrvce.rst` come from the
 baseline. After changing it, run `./perf_doc.py` to regenerate
 `docs/libraries/usbdrvce-perf.txt`; `./perf_doc.py --check` fails while that
 file is out of date.
+
+`./doc_samples.py` compiles the code samples of the documentation with
+`ez80-clang -fsyntax-only -Wall -Wextra -Werror` against this tree's
+headers: the Doxygen `\code` blocks of `usbdrvce.h`, `msddrvce.h` and
+`srldrvce.h`, and the C code blocks of their rst pages. A sample with an
+`#include` is compiled as written; any other is compiled as a function body
+after `#include <usbdrvce.h>`, with `hub` and `handle()` declared. It needs
+the CEdev `bin` directory on `PATH` (or `--cc`).
 
 The `timing` scenario checks the harness itself. To see a regression
 caught:
