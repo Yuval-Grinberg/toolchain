@@ -238,7 +238,84 @@ def _stale_fresh_script(host):
     yield from host.bulk_out(2, bytes(range(64)), timeout_ms=200)
 
 
-def _bwdev_script(host, kib: int, burst: bool = False):
+def _stream_wait_ready(host, timeout_ms: int = 60000):
+    """The ready handshake (common/stream.h): poll vendor IN 0xC0/0x13 until
+    the calculator answers 1, i.e. its first transfer is queued."""
+    t0 = host.ms
+    while host.ms - t0 < timeout_ms:
+        status, data = yield from host.control(0xC0, 0x13, 0, 0, 1)
+        if status == TransferStatus.COMPLETED and data == b"\x01":
+            return True
+        yield from host.sleep(10)
+    return False
+
+
+FRAME_BYTES = 320 * 240
+_FRAME_OUT_BASE = bytes((i + (i >> 8) * 3) & 0xFF for i in range(FRAME_BYTES))
+_FRAME_IN_BASE = [bytes((i * 7 + (i >> 8) + b * 85) & 0xFF for i in range(FRAME_BYTES))
+                  for b in (0, 1)]
+
+
+def _frame_out(f: int) -> bytes:
+    """PC -> calculator frame f (frames/src/main.c): byte i is
+    (i + (i >> 8) * 3 + f * 5) & 0xFF, f in bytes 0-3."""
+    k = f * 5 & 0xFF
+    body = _FRAME_OUT_BASE.translate(bytes((v + k) & 0xFF for v in range(256)))
+    return f.to_bytes(4, "little") + body[4:]
+
+
+def _frame_in(f: int) -> bytes:
+    """calculator -> PC frame f: buffer f & 1's pattern, f in bytes 0-3."""
+    return f.to_bytes(4, "little") + _FRAME_IN_BASE[f & 1][4:]
+
+
+def _frames_script(host, frames: int):
+    """Host side of the picture stream (frames/src/main.c): N frames of
+    76800 bytes each way, each direction as one transfer after the ready
+    answer, then the done request.  Rates are timed from the transfer's
+    start (the calculator is ready then)."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None,
+                            host.results.get("enumerate"))
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == done, status)
+    timeout = 10000 + 200 * frames
+
+    ready = yield from _stream_wait_ready(host)
+    r["host.frames_ready_out"] = (ready, "no ready answer")
+    t0 = host.ms
+    status = yield from host.bulk_out(2, b"".join(_frame_out(f) for f in range(frames)),
+                                      timeout_ms=timeout)
+    ms = host.ms - t0
+    fps = f"{frames * 1000 / ms:.1f} frames/s" if ms > 0 else "too fast to time"
+    r["host.frames_out"] = (status == done, f"{status}, {fps}, "
+                            f"{_bwdev_rate(frames * FRAME_BYTES, ms)}")
+    host.flags["frames_out_ms"] = ms
+
+    ready = yield from _stream_wait_ready(host)
+    r["host.frames_ready_in"] = (ready, "no ready answer")
+    t0 = host.ms
+    status, data = yield from host.bulk_in(1, frames * FRAME_BYTES, timeout_ms=timeout)
+    ms = host.ms - t0
+    good = sum(data[f * FRAME_BYTES:(f + 1) * FRAME_BYTES] == _frame_in(f)
+               for f in range(frames)) if status == done else 0
+    fps = f"{frames * 1000 / ms:.1f} frames/s" if ms > 0 else "too fast to time"
+    r["host.frames_in"] = (good == frames, f"{good} of {frames} frames intact, {fps}, "
+                           f"{_bwdev_rate(frames * FRAME_BYTES, ms)}")
+    host.flags["frames_in_ms"] = ms
+    status, _ = yield from host.control(0x40, 0x12, 0, 0, 0)
+    r["host.frames_done"] = (status == done, status)
+
+
+FRAMES_EXPECTED = ["frames.init", "frames.configured", "frames.host_polled", "frames.out_intact", "frames.in_sent",
+                   "frames.host_finished", "host.enumerated", "host.set_configuration",
+                   "host.frames_ready_out", "host.frames_out", "host.frames_ready_in",
+                   "host.frames_in", "host.frames_done"]
+
+
+def _bwdev_script(host, kib: int, burst: bool = False, sync: bool = False):
     """Host side of BW-dev (bwdev/src/main.c): kib KiB OUT then IN in 4 KiB
     chunks, then 64-byte vendor INs, then the done request. Rates are timed
     from the first chunk's completion (before it the calculator may still be
@@ -248,7 +325,11 @@ def _bwdev_script(host, kib: int, burst: bool = False):
     burst: after the first chunk, the rest goes as one transfer each way, so
     the PC queues it back to back instead of one 4 KiB transfer (and a gap)
     at a time; the calculator still takes it in 4 KiB transfers.  Then the
-    calculator and usbdrvce, not the PC, set the rate."""
+    calculator and usbdrvce, not the PC, set the rate.
+
+    sync (param sync 1): wait for the calculator's ready answer before each
+    stream; then nothing waits for [enter] and every chunk is timed, from
+    the first transfer's start (burst sends the whole stream as one)."""
     r = host.results
     done = TransferStatus.COMPLETED
     ref = _bwdev_reference()
@@ -261,8 +342,16 @@ def _bwdev_script(host, kib: int, burst: bool = False):
     def chunk(n):
         return bytes([n & 0xFF, n >> 8]) + ref[2:]
 
+    if sync:
+        groups = [list(range(chunks))] if burst else [[n] for n in range(chunks)]
+    else:
+        groups = [[0], list(range(1, chunks))] if burst and chunks > 1 else [[n] for n in range(chunks)]
+    timed = chunks if sync else chunks - 1
+
     sent, first = 0, None
-    groups = [[0], list(range(1, chunks))] if burst and chunks > 1 else [[n] for n in range(chunks)]
+    if sync:
+        r["host.bwdev_ready_out"] = ((yield from _stream_wait_ready(host)), "no ready answer")
+        first = host.ms
     for group in groups:
         status = yield from host.bulk_out(2, b"".join(chunk(n) for n in group),
                                           timeout_ms=5000 + 50 * len(group))
@@ -272,10 +361,13 @@ def _bwdev_script(host, kib: int, burst: bool = False):
         first = host.ms if first is None else first
     ms = host.ms - first if first is not None else 0
     r["host.bwdev_out"] = (sent == chunks, f"{sent} of {chunks} chunks, "
-                           f"{_bwdev_rate((sent - 1) * BWDEV_CHUNK, ms)}")
+                           f"{_bwdev_rate(timed * BWDEV_CHUNK, ms)}")
     host.flags["bwdev_out_ms"] = ms
 
     good, first = 0, None
+    if sync:
+        r["host.bwdev_ready_in"] = ((yield from _stream_wait_ready(host)), "no ready answer")
+        first = host.ms
     for group in groups:
         length = BWDEV_CHUNK * len(group)
         status, data = yield from host.bulk_in(1, length, timeout_ms=5000 + 50 * len(group))
@@ -286,7 +378,7 @@ def _bwdev_script(host, kib: int, burst: bool = False):
                     for i, n in enumerate(group))
     ms = host.ms - first if first is not None else 0
     r["host.bwdev_in"] = (good == chunks, f"{good} of {chunks} chunks intact, "
-                          f"{_bwdev_rate((chunks - 1) * BWDEV_CHUNK, ms)}")
+                          f"{_bwdev_rate(timed * BWDEV_CHUNK, ms)}")
     host.flags["bwdev_in_ms"] = ms
 
     good, t0 = 0, host.ms
@@ -302,6 +394,11 @@ def _bwdev_script(host, kib: int, burst: bool = False):
 
 
 BWDEV_CONTROLS = 200
+BWDEV_4M_EXPECTED = ["bwdev.init", "bwdev.configured", "bwdev.host_polled", "bwdev.out_intact", "bwdev.in_sent",
+                     "bwdev.host_finished", "bwdev.pool_intact", "host.enumerated",
+                     "host.set_configuration", "host.bwdev_ready_out", "host.bwdev_out",
+                     "host.bwdev_ready_in", "host.bwdev_in", "host.bwdev_vendor_in",
+                     "host.bwdev_done"]
 
 
 def _dev_halt_script(host):
@@ -665,7 +762,8 @@ def make_8xv(name: str, data: bytes, archived: bool = False) -> bytes:
 # "sym_<name>" parameters a program asks for: the library's absolute
 # symbols (fixed RAM addresses) from usbdrvce.o. In CEmu the runner answers
 # REQ param with them; on the calculator (and --hw-mode) they go in UTPARAM.
-PROGRAM_SYMBOLS = {"perf": ("freeList32Align32", "freeList64Align256")}
+PROGRAM_SYMBOLS = {"perf": ("freeList32Align32", "freeList64Align256"),
+                   "bwdev": ("freeList32Align32", "freeList64Align256")}
 
 
 def symbol_params(program: str) -> Dict[str, int]:
@@ -1112,13 +1210,18 @@ ALL: List[Scenario] = [
         program="bwdev",
         factory=lambda: Host(lambda host: _bwdev_script(host, 16)),
         params={"kib": 16},
-        hw_params={"kib": 256},
-        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256)),
-        hw_steps=("Device role, 256 KiB each way: the throughput is the point. In WSL, first run `sudo python3 pc/hw/pc_host.py bw-dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`), wait until pc_host prints the 'device ...' line, and only then press [enter] on the calculator. The streams take a few seconds; pc_host prints its results with the rates and writes output/bw-dev-host.json. Press [enter] at the program's summary, unplug, and receive its log LBWDEV as output/bw-dev-UTLOG.8xv."),
+        # On the calculator with the ready handshake (sync): a PC sends
+        # SET_CONFIGURATION twice, and a stream started between the two was
+        # cancelled (D30).  In CEmu (one SET_CONFIGURATION) without it, so
+        # the unsynchronised path stays covered.
+        hw_params={"kib": 256, "sync": 1},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, sync=True)),
+        hw_steps=("Device role, 256 KiB each way: the throughput is the point. In WSL, first run `sudo python3 pc/hw/pc_host.py bw-dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`), wait until pc_host prints the 'device ...' line, then press [enter] on the calculator (the streams wait for the PC's ready request, so a quick press is fine). The streams take a few seconds; pc_host prints its results with the rates and writes output/bw-dev-host.json. Press [enter] at the program's summary, unplug, and receive its log LBWDEV as output/bw-dev-UTLOG.8xv."),
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
-                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done",
+                  "bwdev.pool_intact"],
         timeout_ms=120000,
     ),
     Scenario(
@@ -1130,12 +1233,85 @@ ALL: List[Scenario] = [
         params={"kib": 16},
         hw_params={"kib": 256},
         hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, burst=True)),
-        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-burst --out output`: the PC queues the stream back to back. Receive the log LBWDEV as output/bw-dev-burst-UTLOG.8xv."),
+        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-burst --out output`: the PC queues the stream back to back. No ready handshake here (bw-dev-sync is this run with it): wait 2 s after pc_host's 'device ...' line before pressing [enter], or the stream can start before the PC's second SET_CONFIGURATION cancels it (D30). Receive the log LBWDEV as output/bw-dev-burst-UTLOG.8xv."),
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
-                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done",
+                  "bwdev.pool_intact"],
         timeout_ms=120000,
+    ),
+    Scenario(
+        # 4 MiB each way on the calculator (64 KiB in CEmu), the PC queueing
+        # the whole stream, after the ready handshake: sustained rate, data
+        # checked as it arrives, pools intact afterwards.
+        name="bw-dev-4m",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 64, burst=True, sync=True)),
+        params={"kib": 64, "sync": 1},
+        hw_params={"kib": 4096},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 4096, burst=True, sync=True)),
+        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-4m --out output` (4 MiB each way, about 10-30 s). Receive the log LBWDEV as output/bw-dev-4m-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=BWDEV_4M_EXPECTED,
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # The ready handshake with bw-dev-burst's 256 KiB (on hardware it
+        # found the second-SET_CONFIGURATION race, see bwdev/src/main.c).
+        name="bw-dev-sync",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 16, burst=True, sync=True)),
+        params={"kib": 16, "sync": 1},
+        hw_params={"kib": 256},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, burst=True, sync=True)),
+        hw_steps=("As bw-dev-4m, with `sudo python3 pc/hw/pc_host.py bw-dev-sync --out output`."),
+        post_check=_dev_post_check,
+        expected=BWDEV_4M_EXPECTED,
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # bw-dev-4m with a unit of app work between usb_HandleEvents calls:
+        # the CPU an app keeps while streaming, and what the work costs the
+        # stream.
+        name="bw-dev-4m-work",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 64, burst=True, sync=True)),
+        params={"kib": 64, "sync": 1, "work": 1},
+        hw_params={"kib": 4096},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 4096, burst=True, sync=True)),
+        hw_steps=("As bw-dev-4m, with `sudo python3 pc/hw/pc_host.py bw-dev-4m-work --out output`. Receive the log LBWDEV as output/bw-dev-4m-work-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=BWDEV_4M_EXPECTED,
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # Picture stream: 320x240 8 bpp frames (76800 bytes) PC -> calculator
+        # (shown on the screen) and calculator -> PC (sent from screen
+        # memory).  3 frames each way in CEmu, 60 on the calculator.
+        name="frames",
+        program="frames",
+        factory=lambda: Host(lambda host: _frames_script(host, 3)),
+        params={"frames": 3},
+        hw_params={"frames": 60},
+        hw_factory=lambda: Host(lambda host: _frames_script(host, 60)),
+        hw_steps=("Device role, as bw-dev, with `sudo python3 pc/hw/pc_host.py frames --out output`. After [enter] the screen switches to grey test pictures for a few seconds (60 frames each way), then back. Receive the log LFRAMES as output/frames-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=FRAMES_EXPECTED,
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # The picture stream with app work between usb_HandleEvents calls.
+        name="frames-work",
+        program="frames",
+        factory=lambda: Host(lambda host: _frames_script(host, 3)),
+        params={"frames": 3, "work": 1},
+        hw_params={"frames": 60},
+        hw_factory=lambda: Host(lambda host: _frames_script(host, 60)),
+        hw_steps=("As frames, with `sudo python3 pc/hw/pc_host.py frames-work --out output`. Receive the log LFRAMES as output/frames-work-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=FRAMES_EXPECTED,
+        timeout_ms=300000,
     ),
     Scenario(
         # Phase 3c BW-mix: bulk beside interrupt polling, two bulk streams.

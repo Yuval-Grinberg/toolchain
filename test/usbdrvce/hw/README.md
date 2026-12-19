@@ -85,6 +85,14 @@ and pyusb, nothing from the toolchain.
 - WSL: `sudo apt install python3-usb` (pyusb and libusb). Run `pc_host.py`
   with `sudo`, or add a udev rule for the IDs below.
 
+**Streaming measurements.** `bw-dev-burst`, `bw-dev-4m` (4 MiB each way) and
+`frames` (320x240 8 bpp pictures, 60 each way; the screen shows grey test
+pictures meanwhile) measure what the calculator sustains: the PC queues each
+stream as one transfer, and with the ready handshake (vendor IN 0x13) it
+starts only once the calculator has its first transfer queued. The `-work`
+variants run app work between `usb_HandleEvents` calls and report the CPU
+share an app keeps (`*_headroom_permille`).
+
 **Each device-role scenario.**
 1. In WSL: `sudo python3 pc/hw/pc_host.py <scenario> --out output`. It
    waits for the first USB device that appears.
@@ -92,7 +100,8 @@ and pyusb, nothing from the toolchain.
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`, `bw-dev`);
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`, `bw-dev`,
+     `bw-dev-burst`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`, `frames-work`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
    - `0451:E008`: TI's own ID.
    The first time each ID appears, run `usbipd bind --busid <busid>`. Then
