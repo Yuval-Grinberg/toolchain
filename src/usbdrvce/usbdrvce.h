@@ -102,6 +102,14 @@ typedef enum usb_event {
   /// \p event_data The usb_control_setup_t * that was sent by the host.
   USB_DEFAULT_SETUP_EVENT,
   /// This event triggers when the calculator is configured by a host.
+  /// It can come more than once per connection: hosts often send
+  /// SET_CONFIGURATION again (a PC's enumeration and then its driver or
+  /// libusb each send one).  Each time, the library rebuilds the endpoints:
+  /// transfers queued on the old ones complete with
+  /// USB_TRANSFER_CANCELLED | USB_TRANSFER_NO_DEVICE, and endpoint handles
+  /// from usb_GetDeviceEndpoint() before it are no longer valid.  Get the
+  /// endpoints and queue transfers after the last configure event, e.g. when
+  /// the host first uses them or sends a class or vendor request.
   /// \p event_data The const usb_configuration_descriptor_t * that was selected
   /// by the host.
   USB_HOST_CONFIGURE_EVENT,
