@@ -23,6 +23,14 @@
  * returns wValue bytes 0, 1, 2, ...): 64-byte control INs, blocking and with
  * 1, 4 or 13 scheduled at once, against USB 2.0 Table 5-2 (at most 13 such
  * transfers per full-speed frame); and 1 KiB and 4 KiB data stages.
+ *
+ * Param "mode" 3 is BW-mix, with MixDevice: 20 KiB OUT and back IN while 0,
+ * 1, 4 or 8 interrupt IN endpoints (interval 1) poll, each refilled from its
+ * callback. First 40 ms without bulk give the idle poll rate (the CPU
+ * limits the refills: about 6 completions a frame); bulk must not slow the
+ * polling below it, and (post-check, from the peer's frames) bulk must get
+ * 90 % of what each frame's polls leave. Then two 16 KiB bulk OUT streams
+ * at once (0x02 and 0x06): both complete, together at the ceiling.
  */
 #include <stdio.h>
 #include <string.h>
@@ -349,8 +357,136 @@ static void ctrl_cases(void) {
     setup.wValue = setup.wLength = 64;
 }
 
+/* ---- BW-mix ---- */
+static uint32_t bps(size_t n, uint32_t cycles) {
+    return (uint32_t)((uint64_t)n * 48000000 / (cycles ? cycles : 1));
+}
+
+#define MIX_INTR 8
+#define MIX_SIZE 20480
+#define MIX_STREAM 16384
+
+static uint8_t intr_buf[MIX_INTR][8];
+static volatile unsigned intr_done[MIX_INTR];
+static volatile bool intr_stop;
+
+static usb_error_t intr_poll(usb_endpoint_t endpoint, usb_transfer_status_t status,
+                             size_t transferred, usb_transfer_data_t *data) {
+    unsigned i = (unsigned)data;
+    (void)transferred;
+    if (status != USB_TRANSFER_COMPLETED) {
+        return USB_SUCCESS;
+    }
+    intr_done[i]++;
+    if (intr_stop) {
+        return USB_SUCCESS;
+    }
+    return usb_ScheduleInterruptTransfer(endpoint, intr_buf[i], 8, intr_poll, data);
+}
+
+static void mix_cases(usb_endpoint_t out, usb_endpoint_t in) {
+    static const unsigned counts[] = { 0, 1, 4, 8 };
+    uint8_t *buf = (uint8_t *)(((unsigned)area + 0xFFF) & ~0xFFFu);
+    char id[64];
+    for (unsigned c = 0; c < sizeof(counts) / sizeof(counts[0]); c++) {
+        unsigned k = counts[c];
+        size_t done_out = 0, done_in = 0;
+        intr_stop = false;
+        for (unsigned i = 0; i < MIX_INTR; i++) {
+            intr_done[i] = 0;
+        }
+        for (unsigned i = 0; i < k; i++) {
+            usb_ScheduleInterruptTransfer(usb_GetDeviceEndpoint(device, 0x88 + i), intr_buf[i],
+                                          8, intr_poll, (usb_transfer_data_t *)i);
+        }
+        usbtest_pump(5);
+        unsigned before[MIX_INTR];
+        for (unsigned i = 0; i < k; i++) {
+            before[i] = intr_done[i];
+        }
+        /* the same polling with no bulk: 40 ms in the event loop; the
+         * library's cost per completion limits how many refills a frame
+         * allows (BW-cpu) */
+        unsigned idle = 0;
+        {
+            uint32_t s0 = usbtest_now();
+            while (usbtest_now() - s0 < 40UL * 48000) {
+                usb_HandleEvents();
+            }
+            for (unsigned i = 0; i < k; i++) {
+                idle += intr_done[i] - before[i];
+                before[i] = intr_done[i];
+            }
+            sprintf(id, "bwm/intr%u_idle_polls_per_frame_x100", k);
+            METRIC_TOL(id, idle * 100 / 40, "x100", "0.05");
+        }
+        fill(buf, MIX_SIZE);  /* slow: before the window */
+        unsigned f0 = usb_GetFrameNumber();
+        TIME_BEGIN(t_out);
+        usb_error_t e_out = usb_BulkTransfer(out, buf, MIX_SIZE, 3, &done_out);
+        uint32_t c_out = usbtest_now() - t_out_start - usbtest_read_cost;
+        memset(buf, 0, MIX_SIZE);
+        TIME_BEGIN(t_in);
+        usb_error_t e_in = usb_BulkTransfer(in, buf, MIX_SIZE, 3, &done_in);
+        uint32_t c_in = usbtest_now() - t_in_start - usbtest_read_cost;
+        unsigned f1 = usb_GetFrameNumber();
+        unsigned frames = (c_out + c_in) / 48000, busy = 0;
+        for (unsigned i = 0; i < k; i++) {
+            busy += intr_done[i] - before[i];
+        }
+        intr_stop = true;
+        REQUEST_ARG("mix", "%s", (sprintf(id, "%u %u %u", k, (f0 >> 3) & 0x7FF,
+                                          (f1 >> 3) & 0x7FF), id));
+        usbtest_pump(5);
+        sprintf(id, "bwm.data_intr%u", k);
+        CHECK(id, !e_out && !e_in && done_out == MIX_SIZE && done_in == MIX_SIZE &&
+              intact(buf, MIX_SIZE), "-> %d/%d, %u/%u bytes", e_out, e_in,
+              (unsigned)done_out, (unsigned)done_in);
+        /* bulk must not slow the polling below its idle rate (10 %) */
+        sprintf(id, "bwm.intr%u_bulk_keeps_idle_poll_rate", k);
+        CHECK(id, (unsigned long)busy * 40 * 10 >= (unsigned long)idle * frames * 9,
+              "%u polls in %u frames, idle %u in 40", busy, frames, idle);
+        uint32_t bps_out = bps(MIX_SIZE, c_out), bps_in = bps(MIX_SIZE, c_in);
+        sprintf(id, "bwm/out_20480_intr%u_Bps", k);
+        bw_metric(id, bps_out, "B/s", MIX_SIZE);
+        sprintf(id, "bwm/in_20480_intr%u_Bps", k);
+        bw_metric(id, bps_in, "B/s", MIX_SIZE);
+        usbtest_pump(30);  /* a gap the post-check sees between cases */
+    }
+
+    /* two bulk OUT streams at once */
+    usb_endpoint_t sink = usb_GetDeviceEndpoint(device, 0x06);
+    fill(buf, MIX_STREAM);
+    fill(buf + MIX_STREAM, MIX_STREAM);
+    completed = failed = 0;
+    TIME_BEGIN(t2);
+    bool ok = !usb_ScheduleBulkTransfer(out, buf, MIX_STREAM, queue_done,
+                                        (usb_transfer_data_t *)MIX_STREAM) &&
+              !usb_ScheduleBulkTransfer(sink, buf + MIX_STREAM, MIX_STREAM, queue_done,
+                                        (usb_transfer_data_t *)MIX_STREAM);
+    while (ok && completed < 2) {
+        usb_HandleEvents();
+    }
+    uint32_t c2 = usbtest_now() - t2_start - usbtest_read_cost;
+    CHECK("bwm.two_streams_complete", ok && !failed, "scheduled %d, %u failed", ok, failed);
+    /* Together at the ceiling. How they interleave is the controller's:
+     * CEmu gives a frame's budget to the first active queue head, a real
+     * EHCI-style controller alternates per transaction. */
+    CHECK("bwm.two_streams_at_least_90pct",
+          bps(2 * MIX_STREAM, c2) >= CEILING / 10 * 9, "%lu B/s",
+          (unsigned long)bps(2 * MIX_STREAM, c2));
+    bw_metric("bwm/two_streams_Bps", bps(2 * MIX_STREAM, c2), "B/s", 2 * MIX_STREAM);
+    /* drain the loopback so the peer holds nothing */
+    {
+        size_t got;
+        usb_BulkTransfer(in, buf, MIX_STREAM, 3, &got);
+        CHECK("bwm.stream_data_intact", got == MIX_STREAM && intact(buf, MIX_STREAM),
+              "%u bytes back", (unsigned)got);
+    }
+}
+
 int main(void) {
-    static uint8_t config[64];
+    static uint8_t config[160];
     size_t length;
     usb_error_t error;
 
@@ -377,6 +513,8 @@ int main(void) {
                 queue_cases(out, in);
             } else if (mode == 2) {
                 ctrl_cases();
+            } else if (mode == 3) {
+                mix_cases(out, in);
             } else {
                 for (unsigned k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
                     run_case(out, in, &cases[k]);

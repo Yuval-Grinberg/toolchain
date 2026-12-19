@@ -276,7 +276,7 @@
   "better": "lower"
  },
  "bw-bulk/bw_out_32768.cpu_busy": {
-  "value": 53,
+  "value": 59,
   "unit": "permille",
   "tolerance": 0.1,
   "better": "lower"
@@ -370,6 +370,108 @@
   "unit": "cycles",
   "tolerance": 0.1,
   "better": "lower"
+ },
+ "bw-mix/bwm/in_20480_intr0_Bps": {
+  "value": 1206015.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/in_20480_intr1_Bps": {
+  "value": 1206015.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/in_20480_intr4_Bps": {
+  "value": 1077606.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/in_20480_intr8_Bps": {
+  "value": 1028722.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/intr0_frames_without_bulk": {
+  "value": 3.0,
+  "unit": "frames",
+  "tolerance": 1.0,
+  "better": "lower"
+ },
+ "bw-mix/bwm/intr0_idle_polls_per_frame_x100": {
+  "value": 0.0,
+  "unit": "x100",
+  "tolerance": 0.05,
+  "better": "higher"
+ },
+ "bw-mix/bwm/intr1_frames_without_bulk": {
+  "value": 3.0,
+  "unit": "frames",
+  "tolerance": 1.0,
+  "better": "lower"
+ },
+ "bw-mix/bwm/intr1_idle_polls_per_frame_x100": {
+  "value": 102.0,
+  "unit": "x100",
+  "tolerance": 0.05,
+  "better": "higher"
+ },
+ "bw-mix/bwm/intr4_frames_without_bulk": {
+  "value": 4.0,
+  "unit": "frames",
+  "tolerance": 1.0,
+  "better": "lower"
+ },
+ "bw-mix/bwm/intr4_idle_polls_per_frame_x100": {
+  "value": 395.0,
+  "unit": "x100",
+  "tolerance": 0.05,
+  "better": "higher"
+ },
+ "bw-mix/bwm/intr8_frames_without_bulk": {
+  "value": 6.0,
+  "unit": "frames",
+  "tolerance": 1.0,
+  "better": "lower"
+ },
+ "bw-mix/bwm/intr8_idle_polls_per_frame_x100": {
+  "value": 592.0,
+  "unit": "x100",
+  "tolerance": 0.05,
+  "better": "higher"
+ },
+ "bw-mix/bwm/out_20480_intr0_Bps": {
+  "value": 1176227.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/out_20480_intr1_Bps": {
+  "value": 1154438.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/out_20480_intr4_Bps": {
+  "value": 1056045.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/out_20480_intr8_Bps": {
+  "value": 957584.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-mix/bwm/two_streams_Bps": {
+  "value": 1219386.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
  },
  "bw-queue/bwq/in_512_depth0_Bps": {
   "value": 520858.0,
