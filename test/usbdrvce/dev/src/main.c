@@ -39,6 +39,7 @@ static usb_error_t vendor_out_handler(usb_endpoint_t endpoint, usb_transfer_stat
 
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
     (void)data;
+    USBTEST_EVENT(event);
     switch (event) {
         case USB_DEFAULT_SETUP_EVENT: {
             const usb_control_setup_t *setup = event_data;

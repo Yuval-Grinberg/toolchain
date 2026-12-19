@@ -23,6 +23,14 @@
 
 static unsigned usbtest_failures;
 
+/* Programs record each event their handler gets with USBTEST_EVENT(event).
+ * A hardware build shows the last one and a count while it waits for a key
+ * (see usbtest_wait_key_pump), so a frozen screen shows how far the library
+ * got. */
+static volatile uint8_t usbtest_last_event = 0xFF;
+static volatile uint8_t usbtest_events;
+#define USBTEST_EVENT(event) (usbtest_last_event = (uint8_t)(event), usbtest_events++)
+
 #ifdef USBTEST_HW
 #include <stdarg.h>
 #include <stdio.h>
@@ -173,9 +181,22 @@ static void usbtest_wait_key_pump(const char *prompt, bool pump) {
      * 300 ms until KEYOK, as a person would when a press goes unseen (a
      * press is missed while usb_HandleEvents is in an enumeration delay). */
     dbg_printf("WAITKEY\n");
+    uint16_t loops = 0;
     do {
         if (pump) {
             usb_HandleEvents();
+            /* Status after the prompt ("ENTER when done", 15 columns): loop
+             * count / 256 (moves while usb_HandleEvents keeps returning), the
+             * last event in hex and the number of events.  If it stops, the
+             * library hung; if it moves and [enter] does nothing, the key is
+             * not seen. */
+            if (!(++loops & 0xFF)) {
+                char status[11];
+                snprintf(status, sizeof(status), "%3u %02X %3u", (unsigned)(loops >> 8) % 1000u,
+                         (unsigned)usbtest_last_event, (unsigned)usbtest_events);
+                os_SetCursorPos(USBTEST_LOG_ROWS, 16);
+                os_PutStrFull(status);
+            }
         }
         key = os_GetCSC();
     } while (key != sk_Enter && key != sk_Clear);
