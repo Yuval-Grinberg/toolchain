@@ -4703,6 +4703,13 @@ _HandleCxAbortInt:
 
 .irp fifo, 0, 1, 2, 3
 _HandleFifo\fifo\()OutInt:
+	; B20: on hardware a packet the host sends to a halted OUT endpoint gets
+	; STALL but still lands in the FIFO, where a receive scheduled while the
+	; endpoint is halted (or after the clear) would get it.  Drop it.
+	; usb_Init maps FIFO n to endpoint n+1.
+	ld	l, ti.usbOutEp1+1+\fifo*(ti.usbOutEp2-ti.usbOutEp1)-0x100
+	bit	ti.bUsbEpStall-8, (hl)
+	jr	nz, _HandleFifo\fifo\()OutHalted
 	ld	l, ti.usbFifo\fifo\()Csr-0x100
 	ld	bc, (hl)
 	ld	a, \fifo+0x01
@@ -4710,6 +4717,14 @@ _HandleFifo\fifo\()OutInt:
 	ret	c
 	ld	hl, ti.mpUsbFifoRxIsr
 	ld	(hl), ti.bmUsbIntFifo\fifo\()Out
+	cp	a, a
+	ret
+_HandleFifo\fifo\()OutHalted:
+	ld	l, ti.usbFifo\fifo\()Csr+1-0x100
+	set	ti.bUsbFifoReset-8, (hl)
+	res	ti.bUsbFifoReset-8, (hl)
+	ld	l, ti.usbFifoRxIsr-0x100
+	ld	(hl), ti.bmUsbIntFifo\fifo\()Out | ti.bmUsbIntFifo\fifo\()Spk
 	cp	a, a
 	ret
 
