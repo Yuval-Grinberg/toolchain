@@ -206,12 +206,17 @@ def _bwdev_rate(nbytes: int, ms: int) -> str:
     return f"{nbytes * 1000 // ms} B/s" if ms > 0 else "too fast to time"
 
 
-def _bwdev_script(host, kib: int):
+def _bwdev_script(host, kib: int, burst: bool = False):
     """Host side of BW-dev (bwdev/src/main.c): kib KiB OUT then IN in 4 KiB
     chunks, then 64-byte vendor INs, then the done request. Rates are timed
     from the first chunk's completion (before it the calculator may still be
     waiting for [enter]), so they cover all but the first chunk. In CEmu the
-    host sends one packet per millisecond: the rates mean nothing there."""
+    host sends one packet per millisecond: the rates mean nothing there.
+
+    burst: after the first chunk, the rest goes as one transfer each way, so
+    the PC queues it back to back instead of one 4 KiB transfer (and a gap)
+    at a time; the calculator still takes it in 4 KiB transfers.  Then the
+    calculator and usbdrvce, not the PC, set the rate."""
     r = host.results
     done = TransferStatus.COMPLETED
     ref = _bwdev_reference()
@@ -221,12 +226,17 @@ def _bwdev_script(host, kib: int):
     status = yield from host.set_configuration(1)
     r["host.set_configuration"] = (status == done, status)
 
+    def chunk(n):
+        return bytes([n & 0xFF, n >> 8]) + ref[2:]
+
     sent, first = 0, None
-    for n in range(chunks):
-        status = yield from host.bulk_out(2, bytes([n & 0xFF, n >> 8]) + ref[2:], timeout_ms=5000)
+    groups = [[0], list(range(1, chunks))] if burst and chunks > 1 else [[n] for n in range(chunks)]
+    for group in groups:
+        status = yield from host.bulk_out(2, b"".join(chunk(n) for n in group),
+                                          timeout_ms=5000 + 50 * len(group))
         if status != done:
             break
-        sent += 1
+        sent += len(group)
         first = host.ms if first is None else first
     ms = host.ms - first if first is not None else 0
     r["host.bwdev_out"] = (sent == chunks, f"{sent} of {chunks} chunks, "
@@ -234,12 +244,14 @@ def _bwdev_script(host, kib: int):
     host.flags["bwdev_out_ms"] = ms
 
     good, first = 0, None
-    for n in range(chunks):
-        status, data = yield from host.bulk_in(1, BWDEV_CHUNK, timeout_ms=5000)
-        if status != done or len(data) != BWDEV_CHUNK:
+    for group in groups:
+        length = BWDEV_CHUNK * len(group)
+        status, data = yield from host.bulk_in(1, length, timeout_ms=5000 + 50 * len(group))
+        if status != done or len(data) != length:
             break
         first = host.ms if first is None else first
-        good += data == bytes([n & 0xFF, n >> 8]) + ref[2:]
+        good += sum(data[i * BWDEV_CHUNK:(i + 1) * BWDEV_CHUNK] == chunk(n)
+                    for i, n in enumerate(group))
     ms = host.ms - first if first is not None else 0
     r["host.bwdev_in"] = (good == chunks, f"{good} of {chunks} chunks intact, "
                           f"{_bwdev_rate((chunks - 1) * BWDEV_CHUNK, ms)}")
@@ -1054,6 +1066,22 @@ ALL: List[Scenario] = [
         hw_params={"kib": 256},
         hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256)),
         hw_steps=("Device role, 256 KiB each way: the throughput is the point. In WSL, first run `sudo python3 pc/hw/pc_host.py bw-dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`), wait until pc_host prints the 'device ...' line, and only then press [enter] on the calculator. The streams take a few seconds; pc_host prints its results with the rates and writes output/bw-dev-host.json. Press [enter] at the program's summary, unplug, and receive its log LBWDEV as output/bw-dev-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
+                  "bwdev.host_finished", "host.enumerated", "host.set_configuration",
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
+        timeout_ms=120000,
+    ),
+    Scenario(
+        # BW-dev with the PC sending and reading the stream in one transfer
+        # each way (after a first chunk): the calculator's own limit.
+        name="bw-dev-burst",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 16, burst=True)),
+        params={"kib": 16},
+        hw_params={"kib": 256},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, burst=True)),
+        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-burst --out output`: the PC queues the stream back to back. Receive the log LBWDEV as output/bw-dev-burst-UTLOG.8xv."),
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
