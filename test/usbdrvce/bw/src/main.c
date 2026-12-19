@@ -278,6 +278,12 @@ static void ctrl_cases(void) {
         unsigned depth = depths[d], issued = 0;
         memset(buf, 0xFF, CTRL_COUNT * 64);
         completed = failed = 0;
+        /* BW-cpu: the CPU's busy share (usb_WaitForEvents halts while it waits) */
+        sprintf(id, "begin:bwc_depth%u", depth);
+        usbtest_sync(id);
+        if (depth == 13) {
+            usbtest_profile(true, "ctrl_queued");
+        }
         TIME_BEGIN(t);
         if (!depth) {
             for (; issued < CTRL_COUNT; issued++) {
@@ -296,10 +302,15 @@ static void ctrl_cases(void) {
                     }
                     issued++;
                 }
-                usb_HandleEvents();
+                usb_WaitForEvents();
             }
         }
         uint32_t c = usbtest_now() - t_start - usbtest_read_cost;
+        if (depth == 13) {
+            usbtest_profile(false, "ctrl_queued");
+        }
+        sprintf(id, "end:bwc_depth%u@0.1", depth);
+        usbtest_sync(id);
         /* transfers per frame, x100 */
         uint32_t per_frame = (uint32_t)((uint64_t)CTRL_COUNT * 48000 * 100 / (c ? c : 1));
         sprintf(id, "bwc.data_64_depth%u", depth);

@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 HIGHER_IS_BETTER = {"B/s"}
-HIGHER_IS_BETTER_IDS = ("_on_time",)  # permille shares where more is better
+HIGHER_IS_BETTER_IDS = ("_on_time", "_per_frame_x100")  # shares and rates where more is better
 DEFAULT_TOLERANCE = {"B/s": 0.02, "permille": 0.02}
 
 

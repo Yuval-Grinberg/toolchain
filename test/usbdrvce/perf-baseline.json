@@ -288,13 +288,13 @@
   "better": "lower"
  },
  "bw-ctrl/bwc/in_1024_Bps": {
-  "value": 1373382.0,
+  "value": 1012983.0,
   "unit": "B/s",
   "tolerance": 1.0,
   "better": "higher"
  },
  "bw-ctrl/bwc/in_4096_Bps": {
-  "value": 969204.0,
+  "value": 1020402.0,
   "unit": "B/s",
   "tolerance": 0.3,
   "better": "higher"
@@ -303,23 +303,71 @@
   "value": 50.0,
   "unit": "x100",
   "tolerance": 0.1,
-  "better": "lower"
+  "better": "higher"
  },
  "bw-ctrl/bwc/in_64_depth13_per_frame_x100": {
-  "value": 178.0,
+  "value": 175.0,
   "unit": "x100",
   "tolerance": 0.1,
-  "better": "lower"
+  "better": "higher"
  },
  "bw-ctrl/bwc/in_64_depth1_per_frame_x100": {
-  "value": 89.0,
+  "value": 50.0,
   "unit": "x100",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-ctrl/bwc/in_64_depth4_per_frame_x100": {
+  "value": 132.0,
+  "unit": "x100",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "bw-ctrl/bwc_depth0.cpu_busy": {
+  "value": 564,
+  "unit": "permille",
   "tolerance": 0.1,
   "better": "lower"
  },
- "bw-ctrl/bwc/in_64_depth4_per_frame_x100": {
-  "value": 135.0,
-  "unit": "x100",
+ "bw-ctrl/bwc_depth0.window_cycles": {
+  "value": 5028287,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth1.cpu_busy": {
+  "value": 572,
+  "unit": "permille",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth1.window_cycles": {
+  "value": 5028339,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth13.cpu_busy": {
+  "value": 1000,
+  "unit": "permille",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth13.window_cycles": {
+  "value": 2929840,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth4.cpu_busy": {
+  "value": 894,
+  "unit": "permille",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "bw-ctrl/bwc_depth4.window_cycles": {
+  "value": 1925134,
+  "unit": "cycles",
   "tolerance": 0.1,
   "better": "lower"
  },
