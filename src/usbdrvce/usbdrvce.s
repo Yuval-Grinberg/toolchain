@@ -5455,7 +5455,18 @@ _DispatchEvent:
 	ld	hl, (eventCallback)
 	sbc	hl, de
 	call	nz, _DispatchEvent.dispatch
-	pop	de
+	pop	de	; event
+	; USB_IGNORE means "handled" for every event (D7/F10); only the setup
+	; event's caller tells it apart from USB_SUCCESS.
+	ld	a, e
+	sub	a, USB_DEFAULT_SETUP_EVENT
+	jr	z, _DispatchEvent.result
+	ld	de, USB_IGNORE
+	or	a, a
+	sbc	hl, de
+	jr	z, _DispatchEvent.result	; ignored: hl = USB_SUCCESS
+	add	hl, de
+_DispatchEvent.result:
 	pop	de
 	pop	de
 	pop	de
