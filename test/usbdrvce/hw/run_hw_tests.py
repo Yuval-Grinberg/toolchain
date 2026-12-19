@@ -49,7 +49,7 @@ from run_usb_tests import METRIC_RE, TEST_RE, Result, apply_expectations  # noqa
 
 H_CORE = ["init", "timer", "timing", "hwcheck", "example-timer"]
 # What the PC side (WSL or Linux) needs: plain Python, plus pyusb.
-PC_FILES = ["scenarios.py", "hw/pc_host.py", "hw/physical_host.py", "harness/cemu_usb_peer",
+PC_FILES = ["scenarios.py", "perf.py", "hw/pc_host.py", "hw/physical_host.py", "harness/cemu_usb_peer",
             "hw/README.md"]
 # A release build: no debug console on hardware.
 HW_RELEASE_ARGS = ["USBTEST_FLAGS=-DUSBTEST_HW", "OBJDIR=obj-hwrel", "BINDIR=bin-hwrel"]
