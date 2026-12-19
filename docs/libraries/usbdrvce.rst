@@ -24,6 +24,16 @@ Because of these limitations, future library versions may create backward-incomp
 .. contents:: :local:
    :depth: 3
 
+Known limitations
+-----------------
+
+Hubs with more than 7 ports
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Only hubs with 1 to 7 downstream ports are supported.
+A hub with more ports is enabled and configured, but the library never monitors its ports: no device attached to it ever connects, and there is no event or error.
+Multi-chip "10-port" hubs usually work, because each internal hub has at most 7 ports.
+
 API Documentation
 -----------------
 
