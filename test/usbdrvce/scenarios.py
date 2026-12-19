@@ -823,13 +823,8 @@ ALL: List[Scenario] = [
         factory=lambda: Host(_stale_fifo_script),
         factories={"fresh": lambda: Host(_stale_fresh_script)},
         post_check=_dev_post_check,
-        # B9: usb_Init keeps the packet and its OUT status, and the first
-        # usb_HandleEvents hands the status to _ExecuteDma, which looks up an
-        # endpoint of the absent root device (rootHub.child is 0x010101) and
-        # reads ROM bytes as the endpoint table. It survives only because of
-        # what those bytes are. The next bus reset clears the FIFOs, so the
-        # data never reaches a transfer (dev_first_transfer_gets_new_data).
-        xfail={"stale.dev_init_clears_status": "B9 (FIFO status kept by usb_Init)"},
+        # B9 (fixed on this branch): usb_Init resets the FIFOs and clears
+        # their status, and _ExecuteDma ignores status with no root device.
         expected=["stale.dev_init", "stale.dev_configured", "stale.dev_packet_left",
                   "stale.dev_init_clears_status", "stale.dev_events_after_reinit",
                   "stale.dev_first_transfer_gets_new_data", "stale.dev_unplug_race",
