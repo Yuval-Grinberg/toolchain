@@ -172,8 +172,16 @@ def _dev_halt_script(host):
     r["host.clear_halt"] = (status == done, status)
     status = yield from host.bulk_out(2, b"after", timeout_ms=1000)
     st_in, data = yield from host.bulk_in(1, 5, timeout_ms=1000)
+    # B20: on hardware the STALLed "x" stayed in the FIFO and came back here.
     r["host.bulk_after_clear_halt"] = (status == done and data == b"after",
                                        f"{status} {st_in} {data!r}")
+    # B22: DATA1 then DATA0 again; a toggle held in reset would lose the first.
+    echoes = []
+    for payload in (b"two", b"three"):
+        status = yield from host.bulk_out(2, payload, timeout_ms=1000)
+        st_in, data = yield from host.bulk_in(1, len(payload), timeout_ms=1000)
+        echoes.append(status == done and data == payload)
+    r["host.toggle_after_clear_halt"] = (all(echoes), echoes)
 
 
 def _os_device_script(host):
@@ -737,7 +745,8 @@ ALL: List[Scenario] = [
         expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
                   "dev.halt_cancels_pending", "dev.bulk_after_clear_halt",
                   "host.enumerated", "host.set_configuration", "host.halted_out_stalls",
-                  "host.clear_halt", "host.bulk_after_clear_halt"],
+                  "host.clear_halt", "host.bulk_after_clear_halt",
+                  "host.toggle_after_clear_halt"],
         post_check=_dev_post_check,
         params={"halt": 1},
         timeout_ms=15000,
