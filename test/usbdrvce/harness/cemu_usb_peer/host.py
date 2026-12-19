@@ -170,6 +170,11 @@ class Host(Peer):
             ev = yield None
         return True
 
+    def wait_halted(self, endpoint: int, timeout_ms: int):
+        """Wait until the device has halted OUT endpoint ``endpoint``: here the
+        device's REQ sync-halted says so (hw/physical_host.py asks GET_STATUS)."""
+        return (yield from self.until(lambda: self.flags.get("halted"), timeout_ms))
+
     def tick(self):
         """Wait for the next timer tick, so the caller's next yield answers it.
 

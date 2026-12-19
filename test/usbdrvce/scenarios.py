@@ -186,7 +186,7 @@ def _dev_halt_script(host):
     r = host.results
     done = TransferStatus.COMPLETED
     # D13: the device halts its OUT endpoint with a receive pending.
-    yield from host.until(lambda: host.flags.get("halted"), 2000)
+    yield from host.wait_halted(2, 2000)
     status = yield from host.bulk_out(2, b"x", timeout_ms=50)
     r["host.halted_out_stalls"] = (status == TransferStatus.STALLED, status)
     status, _ = yield from host.control(0x02, 0x01, 0, 0x02, 0)  # CLEAR_FEATURE(HALT)
@@ -561,6 +561,7 @@ ALL: List[Scenario] = [
         # the OS link raised OUT FIFO status), fixed in CEmu 47eb0a88. The
         # test stays as a guard; real hardware is checked separately.
         expected=["stale.no_fifo_events_unplugged", "stale.survived"],
+        hw_steps=('B9. Send the program with TI Connect CE (that transfer is the point; usbipd must not hold the calculator), unplug the cable, then run the program at once. Save UTLOG as output/stale-UTLOG.8xv.'),
     ),
     Scenario(
         name="init",
@@ -574,6 +575,7 @@ ALL: List[Scenario] = [
             "init.handle_events_after_cleanup_is_system": "D29",
             "init.timer3_handle_events_is_system_error": "D29",
         },
+        hw_steps=('Plug the calculator into the PC with its cable before you start the program (usbipd must not be attaching it to WSL): the init.masked_idle_not_dispatched check needs the cable, which raises the device Idle and Wakeup interrupts.'),
     ),
     Scenario(
         name="enum",
@@ -710,6 +712,7 @@ ALL: List[Scenario] = [
         runs=2,
         between_runs=_send_link_file,
         expected=["os.init", "os.link_after_cleanup"],
+        hw_steps=('No PC script. Run the program once with no cable plugged in; save UTLOG as output/os-idle-run0-UTLOG.8xv. Send UOSLINK.8xv and run1/UTPARAM.8xv with TI Connect CE (usbipd must not hold the calculator), unplug, run the program again and save UTLOG as output/os-idle-run1-UTLOG.8xv.'),
     ),
     Scenario(
         # R5: ... and after a host-role session with a device enumerated.
@@ -732,6 +735,7 @@ ALL: List[Scenario] = [
         expected=["os.init", "os.device_configured", "host.enumerated",
                   "host.set_configuration", "os.link_after_cleanup"],
         post_check=_dev_post_check,
+        hw_steps=('Run 1: as for dev, with `pc_host.py os-device`; the program exits after usb_Cleanup. Save its UTLOG as output/os-device-run0-UTLOG.8xv. Then `usbipd detach --busid <id>` in Windows so TI Connect CE gets the calculator back, send UOSLINK.8xv and run1/UTPARAM.8xv with TI Connect CE, and run the program again (nothing to plug): it checks UOSLINK arrived. Save UTLOG as output/os-device-run1-UTLOG.8xv.'),
     ),
     Scenario(
         name="perf",
@@ -796,6 +800,7 @@ ALL: List[Scenario] = [
                   "host.set_control_line_state_stalls", "host.serial_echo"],
         post_check=_dev_post_check,
         timeout_ms=30000,
+        hw_steps=("In WSL, first run `sudo python3 pc/hw/pc_host.py srl-device --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`, see pc/README.md), wait until pc_host prints the 'device ...' line (WSL has then configured it), and only then press [enter] on the calculator. pc_host takes the serial interface from the cdc_acm driver and echoes 'ping serial'. Save srl-device-host.json and srl-device-UTLOG.8xv."),
     ),
     Scenario(
         name="msd",
@@ -833,6 +838,7 @@ ALL: List[Scenario] = [
             "host.set_interface_alt0": "D23: documented only, F13 not in this effort (decision 2026-12-19)",
         },
         timeout_ms=30000,
+        hw_steps=("In WSL, first run `sudo python3 pc/hw/pc_host.py dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`, see pc/README.md), wait until pc_host prints the 'device ...' line (WSL has then configured it), and only then press [enter] on the calculator. pc_host prints the PC's results and writes output/dev-host.json. Press [enter] when the program shows its summary, unplug, and receive UTLOG as output/dev-UTLOG.8xv."),
     ),
     Scenario(
         # B6: device-role DMA that the host never drains, or that fails.
@@ -862,6 +868,7 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         params={"halt": 1},
         timeout_ms=15000,
+        hw_steps=("In WSL, first run `sudo python3 pc/hw/pc_host.py dev-halt --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`, see pc/README.md), wait until pc_host prints the 'device ...' line (WSL has then configured it), and only then press [enter] on the calculator. The program halts its OUT endpoint; pc_host sees it with GET_STATUS and clears it. Then as for dev: dev-halt-host.json, dev-halt-UTLOG.8xv."),
     ),
     Scenario(
         name="hub",

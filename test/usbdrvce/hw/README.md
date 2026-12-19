@@ -67,3 +67,64 @@ lines. `receive-file` in CEmu's headless CLI reads UTLOG back.
   on the calculator's OS version.
 - `init`: init and cleanup.
 - `example-timer`: the shipped example ends by itself.
+
+## H-dev: a PC as the USB host (Linux, or Windows with WSL)
+
+The calculator is the USB device; `hw/pc_host.py` is its host. It runs the
+same host scripts as CEmu (`scenarios.py`) through `hw/physical_host.py`,
+on pyusb. The kernel enumerates the calculator, so `attach` and
+`set_address` do nothing there. Every transfer waits at least 30 s,
+because a person presses [enter] between steps. `dev-dma` injects DMA
+faults that only CEmu can produce, so it stays CEmu-only.
+
+`prepare` puts the PC side in the bundle's `pc/` folder: it needs Python 3
+and pyusb, nothing from the toolchain.
+
+**WSL setup, once.**
+- Windows (an administrator terminal): `winget install usbipd`.
+- WSL: `sudo apt install python3-usb` (pyusb and libusb). Run `pc_host.py`
+  with `sudo`, or add a udev rule for the IDs below.
+
+**Each device-role scenario.**
+1. In WSL: `sudo python3 pc/hw/pc_host.py <scenario> --out output`. It
+   waits for the first USB device that appears.
+2. Start the program on the calculator. At `REQ plug`, plug the calculator
+   into the PC.
+3. In the administrator terminal, run `usbipd list` and find the calculator
+   by its ID:
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`);
+   - `16C0:05E1`: srldrvce's serial device (`srl-device`);
+   - `0451:E008`: TI's own ID.
+   The first time each ID appears, run `usbipd bind --busid <busid>`. Then
+   run `usbipd attach --wsl --busid <busid>`.
+4. Wait until `pc_host` prints `device ...`: WSL has then configured the
+   calculator. Then press [enter] on the calculator. Pressing earlier lets
+   the program's 5 s wait for the configuration run out.
+5. `pc_host` prints the host's results and writes `<scenario>-host.json`.
+   Finish the program and receive UTLOG next to it. `report` merges the
+   two; a missing JSON shows its tests as MISSING.
+
+Before a TI Connect CE step, run `usbipd detach --busid <busid>`: the
+calculator belongs to WSL while it is attached.
+
+Privacy: `pc_host` reads no string descriptor and never prints the pyusb
+device object, because srldrvce puts the calculator's ID in its serial
+number.
+
+`hw/test_physical_host.py` checks the adapter offline. A fake pyusb device
+answers as the library does in CEmu, and each scenario must give CEmu's
+verdicts.
+
+## Two runs (os-idle, os-device): the OS link after exit
+
+Run 0 uses the library and exits. Then send `UOSLINK.8xv` and
+`run1/UTPARAM.8xv` with TI Connect CE, and run the program again: it checks
+that the file arrived (R5). Save one UTLOG per run, as
+`<scenario>-run0-UTLOG.8xv` and `<scenario>-run1-UTLOG.8xv`.
+
+## stale: B9 on hardware
+
+Send the program with TI Connect CE; that link transfer is what leaves any
+stale FIFO status behind. Unplug, then run the program at once.
+`stale.no_fifo_events_unplugged` failing is the hardware evidence that B9's
+robustness fix waits for.

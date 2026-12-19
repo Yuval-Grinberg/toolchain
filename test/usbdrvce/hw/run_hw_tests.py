@@ -20,6 +20,10 @@ the AppVar UTPARAM (see common/usbtest.h).
            -O0 debug builds, so code-bound metrics differ.
 
 H-core (no USB peer): init, timer, timing, hwcheck, example-timer.
+H-dev (a PC as the USB host, Linux or WSL): dev, dev-halt, srl-device and
+os-device, with hw/pc_host.py on the PC (the bundle's pc/ folder); os-idle and
+stale need only TI Connect CE. A scenario that runs twice (os-*) has a run1/
+folder, and one UTLOG per run: <scenario>-run<N>-UTLOG.8xv.
 """
 from __future__ import annotations
 
@@ -38,11 +42,15 @@ sys.path.insert(0, TESTS)
 sys.path.insert(0, os.path.join(TESTS, "harness"))
 
 import perf  # noqa: E402
+from scenarios import OS_LINK_TEXT, make_8xv  # noqa: E402
 import scenarios  # noqa: E402
 import tifile  # noqa: E402
 from run_usb_tests import METRIC_RE, TEST_RE, Result, apply_expectations  # noqa: E402
 
 H_CORE = ["init", "timer", "timing", "hwcheck", "example-timer"]
+# What the PC side (WSL or Linux) needs: plain Python, plus pyusb.
+PC_FILES = ["scenarios.py", "hw/pc_host.py", "hw/physical_host.py", "harness/cemu_usb_peer",
+            "hw/README.md"]
 # A release build: no debug console on hardware.
 HW_RELEASE_ARGS = ["USBTEST_FLAGS=-DUSBTEST_HW", "OBJDIR=obj-hwrel", "BINDIR=bin-hwrel"]
 
@@ -83,10 +91,33 @@ def prepare(args) -> None:
         shutil.copy(os.path.join(pdir, "bin-hwrel", bins[0]), folder)
         with open(os.path.join(folder, "UTPARAM.8xv"), "wb") as f:
             f.write(tifile.params_appvar(dict(sc.params, run=0)))
+        for run in range(1, sc.runs):
+            rdir = os.path.join(folder, f"run{run}")
+            os.makedirs(rdir, exist_ok=True)
+            with open(os.path.join(rdir, "UTPARAM.8xv"), "wb") as f:
+                f.write(tifile.params_appvar(dict(sc.params, run=run)))
+        if sc.between_runs is scenarios._send_link_file:
+            with open(os.path.join(folder, "UOSLINK.8xv"), "wb") as f:
+                f.write(make_8xv("UOSLINK", OS_LINK_TEXT))
         steps.append(f"- [ ] {i:02d} `{sc.name}`: run `{bins[0][:-4]}`"
+                     + (f", {sc.runs} times" if sc.runs > 1 else "")
                      + (" (needs a USB peer)" if sc.needs_peer else ""))
         if sc.hw_steps:
             steps.append(f"  {sc.hw_steps}")
+    if any(sc.name in ("dev", "dev-halt", "srl-device", "os-device")
+           for sc in _scenarios(args.select or H_CORE)):
+        for rel in PC_FILES:
+            src, dst = os.path.join(TESTS, rel), os.path.join(out, "pc", rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if os.path.isdir(src):
+                shutil.copytree(src, dst, dirs_exist_ok=True,
+                                ignore=shutil.ignore_patterns("__pycache__"))
+            else:
+                shutil.copy(src, dst)
+        shutil.move(os.path.join(out, "pc", "hw", "README.md"), os.path.join(out, "pc", "README.md"))
+        steps.insert(5, "Device-role scenarios (dev, dev-halt, srl-device, os-device) need the PC "
+                        "side in `pc/`: set it up once as `pc/README.md` says (section H-dev: "
+                        "usbipd-win and pyusb in WSL). Save every file in one folder, `output/`.\n")
     with open(os.path.join(out, "CHECKLIST.md"), "w") as f:
         f.write("\n".join(steps) + "\n")
     print(f"bundle: {out} (see CHECKLIST.md)")
@@ -123,8 +154,13 @@ def simulate(args) -> None:
             print(sc.name, h.cmd(f"receive-file UTLOG {path}", check=False))
 
 
-def parse(sc, lines: List[str]):
+def parse(sc, lines: List[str], host: dict = None):
     seen: Dict[str, Result] = {}
+    if host:  # the PC's half of a device-role scenario (hw/pc_host.py)
+        for test, (ok, detail) in host["results"].items():
+            seen[test] = Result(sc.name, test, "PASS" if ok else "FAIL", "" if ok else detail)
+        if host.get("error"):
+            seen["host.script"] = Result(sc.name, "host.script", "FAIL", host["error"])
     metrics: List[perf.Metric] = []
     done = None
     for line in lines:
@@ -138,8 +174,9 @@ def parse(sc, lines: List[str]):
         elif line.startswith("DONE"):
             done = line
     results: List[Result] = []
-    if done is None:
-        results.append(Result(sc.name, "<scenario>", "TIMEOUT", "UTLOG has no DONE line"))
+    if done is None or sum(line.startswith("DONE") for line in lines) < sc.runs:
+        results.append(Result(sc.name, "<scenario>", "TIMEOUT",
+                              f"expected {sc.runs} UTLOG(s) ending in DONE"))
     xfail = dict(sc.xfail)
     xfail.update(sc.hw_xfail)
     return apply_expectations(sc, seen, results, xfail), metrics
@@ -156,18 +193,27 @@ def report(args) -> int:
     all_results: List[Result] = []
     all_metrics: List[perf.Metric] = []
     system = "unknown"
+    by_scenario: Dict[str, List[str]] = {}
     for path in args.logs:
         name = os.path.basename(path)
-        m = re.match(r"(.+)-UTLOG\.8xv$", name)
+        m = re.match(r"(.+?)(?:-run\d+)?-UTLOG\.8xv$", name)
         if not m:
-            raise SystemExit(f"{path}: expected <scenario>-UTLOG.8xv")
-        (sc,) = _scenarios([m.group(1)])
-        _, text = tifile.read_appvar(open(path, "rb").read())
-        lines = text.decode("ascii", "replace").splitlines()
+            raise SystemExit(f"{path}: expected <scenario>[-run<N>]-UTLOG.8xv")
+        by_scenario.setdefault(m.group(1), []).append(path)
+    for name, paths in by_scenario.items():
+        (sc,) = _scenarios([name])
+        lines: List[str] = []
+        for path in sorted(paths):  # run0 before run1
+            _, text = tifile.read_appvar(open(path, "rb").read())
+            lines += text.decode("ascii", "replace").splitlines()
         hw = next((line[len("NOTE hw "):] for line in lines if line.startswith("NOTE hw ")), None)
         if hw:
             system = hw
-        results, metrics = parse(sc, lines)
+        host_json = os.path.join(os.path.dirname(paths[0]), f"{name}-host.json")
+        host = json.load(open(host_json)) if os.path.exists(host_json) else None
+        if host is None and sc.post_check is scenarios._dev_post_check:
+            print(f"  {name}: no {name}-host.json (hw/pc_host.py): host.* tests are MISSING")
+        results, metrics = parse(sc, lines, host)
         all_results += results
         all_metrics += metrics
     counts: Dict[str, int] = {}

@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Offline check of physical_host.PhysicalHost: the device-role scripts run
+against a fake pyusb device that answers as the library does in CEmu
+(including its STALLs for GET/SET_INTERFACE, D23). Each scenario must give
+the same verdicts as its CEmu run. No hardware or pyusb needed.
+
+    python3 hw/test_physical_host.py
+"""
+from __future__ import annotations
+
+import errno
+import os
+import struct
+import sys
+import types
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TESTS = os.path.dirname(HERE)
+sys.path[:0] = [HERE, TESTS, os.path.join(TESTS, "harness")]
+
+
+# -- a fake usb.core -----------------------------------------------------------
+class USBError(IOError):
+    def __init__(self, strerror, error_code=None, errno_=None):
+        super().__init__(errno_, strerror)
+        self.errno = errno_
+
+
+class USBTimeoutError(USBError):
+    pass
+
+
+def _stall():
+    return USBError("Pipe error", errno_=errno.EPIPE)
+
+
+class FakeCalculator:
+    """The calculator in the device role, as the test programs set it up."""
+
+    def __init__(self, cdc: bool = False):
+        self.bus, self.address = 1, 7
+        self.cdc = cdc
+        self.idVendor, self.idProduct = (0x0451, 0xE008) if cdc else (0x1234, 0xDE0C)
+        self.configured = 0
+        self.halted = set()
+        self.queue = []
+        self.coding = b"\x00" * 7
+        self.kernel_driver = {0: cdc, 1: cdc}
+        self.calls = []
+
+    def _device_descriptor(self):
+        return struct.pack("<BBHBBBBHHHBBBB", 18, 1, 0x200, 2 if self.cdc else 0, 0, 0, 64,
+                           self.idVendor, self.idProduct, 0x100, 1, 2, 3, 1)
+
+    def _config_descriptor(self):
+        body = bytes([9, 4, 0, 0, 2, 0xFF, 0, 0, 0,
+                      7, 5, 0x81, 2, 64, 0, 0, 7, 5, 0x02, 2, 64, 0, 0])
+        return struct.pack("<BBHBBBBB", 9, 2, 9 + len(body), 1, 1, 0, 0x80, 50) + body
+
+    # pyusb API
+    def get_active_configuration(self):
+        return [types.SimpleNamespace(bInterfaceNumber=0), types.SimpleNamespace(bInterfaceNumber=1)]
+
+    def is_kernel_driver_active(self, n):
+        return self.kernel_driver.get(n, False)
+
+    def detach_kernel_driver(self, n):
+        self.kernel_driver[n] = False
+
+    def set_configuration(self, value):
+        self.configured = value
+
+    def clear_halt(self, ep):
+        self.halted.discard(ep & 0x7F)
+
+    def ctrl_transfer(self, bm, req, value, index, data_or_length=None, timeout=None):
+        self.calls.append((bm, req, value, index))
+        if bm == 0x80 and req == 6:
+            kind, n = value >> 8, value & 0xFF
+            if kind == 1:
+                return self._device_descriptor()[:data_or_length]
+            if kind == 2:
+                return self._config_descriptor()[:data_or_length]
+            if kind == 3:
+                if n == 0:
+                    return b"\x04\x03\x09\x04"[:data_or_length]
+                text = "usbdrvce test".encode("utf-16-le")
+                return (bytes([2 + len(text), 3]) + text)[:data_or_length]
+        if bm == 0x80 and req == 8:
+            return bytes([self.configured])
+        if bm == 0x80 and req == 0:
+            return b"\x00\x00"
+        if bm == 0x82 and req == 0:
+            return bytes([1 if (index & 0x7F) in self.halted else 0, 0])
+        if (bm, req) in ((0x81, 0x0A), (0x01, 0x0B)):
+            raise _stall()  # D23: the library STALLs GET/SET_INTERFACE
+        if bm == 0xC0 and req == 2:
+            return b"PONG"
+        if bm == 0x40 and req == 1:
+            return len(data_or_length or b"")
+        if bm == 0x40 and req == 3:  # dev: "halt your OUT endpoint" stands for the program
+            return 0
+        if bm == 0x21 and req == 0x20:
+            self.coding = bytes(data_or_length)
+            return len(self.coding)
+        if bm == 0xA1 and req == 0x21:
+            return self.coding
+        raise _stall()
+
+    def write(self, ep, data, timeout=None):
+        if (ep & 0x7F) in self.halted:
+            raise _stall()
+        self.queue.append(bytes(data))
+        return len(data)
+
+    def read(self, ep, size, timeout=None):
+        if (ep & 0x7F) in self.halted:
+            raise _stall()
+        if not self.queue:
+            raise USBTimeoutError("Operation timed out", errno_=errno.ETIMEDOUT)
+        return self.queue.pop(0)
+
+
+def install_fake(calc):
+    core = types.ModuleType("usb.core")
+    core.USBError, core.USBTimeoutError = USBError, USBTimeoutError
+    present = []
+    core.find = lambda find_all=False: list(present)
+    pkg = types.ModuleType("usb")
+    pkg.core, pkg.util = core, types.ModuleType("usb.util")
+    sys.modules.update({"usb": pkg, "usb.core": core, "usb.util": pkg.util})
+    return present
+
+
+def run(name, calc, before_run=None):
+    present = install_fake(calc)
+    import importlib
+    import physical_host
+    importlib.reload(physical_host)
+    import scenarios
+    (sc,) = [s for s in scenarios.ALL if s.name == name]
+    host = physical_host.PhysicalHost(sc.factory().script, min_timeout_ms=0, log=lambda *a: None)
+    before = host._present()
+    present.append(calc)
+    assert host.wait_for_device(before, 1), "device not found"
+    if before_run:
+        before_run(host, calc)
+    host.run()
+    return host
+
+
+def main() -> int:
+    failures = 0
+
+    def expect(name, host, verdicts):
+        nonlocal failures
+        got = {k: ok for k, (ok, _) in host.results.items() if k.startswith("host.")}
+        bad = {k: (got.get(k), want) for k, want in verdicts.items() if got.get(k) != want}
+        if host.error or bad or host.unexpected:
+            failures += 1
+            print(f"FAIL {name}: error={host.error} wrong={bad} unexpected={host.unexpected}")
+        else:
+            print(f"ok   {name}: {len(got)} host checks as in CEmu")
+
+    expect("dev", run("dev", FakeCalculator()), {
+        "host.enumerated": True, "host.string_descriptor": True, "host.set_configuration": True,
+        "host.get_configuration": True, "host.get_status": True,
+        "host.get_interface": False, "host.set_interface_alt0": False,  # D23 xfails
+        "host.vendor_in": True, "host.vendor_out": True,
+        "host.unknown_vendor_request_stalls": True, "host.bulk_echo": True,
+        "host.no_unexpected_dma": True})
+
+    def halt_out(host, calc):
+        calc.halted.add(2)  # the program halts its OUT endpoint after configuring
+    halt = run("dev-halt", FakeCalculator(), halt_out)
+    expect("dev-halt", halt, {"host.enumerated": True, "host.set_configuration": True,
+                              "host.halted_out_stalls": True, "host.clear_halt": True,
+                              "host.bulk_after_clear_halt": True})
+
+    srl_calc = FakeCalculator(cdc=True)
+    srl = run("srl-device", srl_calc)
+    expect("srl-device", srl, {"host.enumerated": True, "host.set_configuration": True,
+                               "host.set_line_coding": True, "host.get_line_coding": True,
+                               "host.set_control_line_state_stalls": True,
+                               "host.serial_echo": True})
+    if any(srl_calc.kernel_driver.values()):
+        failures += 1
+        print("FAIL srl-device: the kernel driver was not detached")
+    if any(req == 6 and value >> 8 == 3 for _, req, value, _ in srl_calc.calls):
+        failures += 1
+        print("FAIL srl-device: a string descriptor was read (the serial number holds the calc ID)")
+
+    expect("os-device", run("os-device", FakeCalculator()),
+           {"host.enumerated": True, "host.set_configuration": True})
+    print("summary:", "FAIL" if failures else "OK")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
