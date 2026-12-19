@@ -115,6 +115,31 @@ number.
 answers as the library does in CEmu, and each scenario must give CEmu's
 verdicts.
 
+## Linux only: no TI Connect, no usbipd
+
+With the calculator attached to a Linux machine (also a container: a
+Proxmox LXC needs `lxc.cgroup2.devices.allow: c 189:* rwm` and
+`lxc.mount.entry: /dev/bus/usb dev/bus/usb none bind,optional,create=dir`),
+`hw/tilink.c` does TI Connect's part over libticalcs2 (tilp's library):
+
+    sudo apt install libticalcs-dev libticables-dev libtifiles-dev libticonv-dev pkg-config
+    cc -O2 -Wall -o tilink hw/tilink.c $(pkg-config --cflags --libs ticalcs2 ticables2 tifiles2 ticonv)
+    ./tilink probe                      # OS and hardware version (never the calculator ID)
+    ./tilink send clibs.8xg UDEV.8xp UTPARAM.8xv
+    ./tilink recv LDEV output/dev-UTLOG.8xv
+    ./tilink ls; ./tilink del protprgm UDEV; ./tilink del appvar LDEV
+
+The calculator must be on the home screen (not in Cesium or a program).
+Release builds name their log after the program (`LDEV` for `UDEV`, listed
+in CHECKLIST.md), so a batch can run back to back; delete a finished batch,
+or RAM fills up. `pc_host.py` runs on the same machine: start it, then the
+program; it waits for the test device's IDs only, so other USB devices do
+not matter. Plug in at REQ plug and press [enter] about 5 s later.
+
+While a hardware build waits for [enter] at a plug request, the prompt row
+shows a loop count, the last event and the event count: if the count stops
+moving, the library hung; if it moves, the key was not seen.
+
 ## Two runs (os-idle, os-device): the OS link after exit
 
 Run 0 uses the library and exits. Then send `UOSLINK.8xv` and
