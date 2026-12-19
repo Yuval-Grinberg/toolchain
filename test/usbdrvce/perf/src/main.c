@@ -7,16 +7,22 @@
  * Param "enum_only" stops after enumeration, and "cpu6" runs at 6 MHz (the
  * perf-6mhz and perf-flash10 scenarios, for the reset timing of B5/R8).
  *
- * Bus time in CEmu is not a bus figure: the peer answers at once and CEmu
- * enforces no full-speed bandwidth limit, so a transfer takes about one frame
- * whatever its size. Metrics bound to the frame phase (control and bulk
- * round trips, plug timing) are report-only (tolerance 1.0: only a doubling
- * fails --perf). The library's own costs (init, cleanup, idle calls,
- * schedule_call, set_configuration, stack) must match exactly.
+ * Bus time: CEmu (branch usb-bandwidth, Phase 3c BW-model) holds the bus to
+ * its per-frame budget, so a bulk transfer takes as many frames as its
+ * packets need (19 of 64 bytes per full-speed frame); the peer itself answers
+ * at once. Metrics bound to the frame phase (control round trips, bulk
+ * transfers up to one frame, plug timing) are report-only (tolerance 1.0:
+ * only a doubling fails --perf); longer bulk transfers allow one frame of
+ * phase (their tolerance is set in perf-baseline.json: 0.3 for 4 KiB, 4
+ * frames; 0.1 for 20-21 KiB, 17-18 frames). The library's own costs (init,
+ * cleanup, idle calls, schedule_call, set_configuration, stack) must match
+ * exactly, except cleanup with a device (0.001: what is left to tear down
+ * varies by a few dozen cycles with when the last transfers ended).
  */
 #include <stdio.h>
 #include <string.h>
 #include <sys/power.h>
+#include <intce.h>
 #include <usbdrvce.h>
 
 #include "usbtest.h"
@@ -351,11 +357,16 @@ int main(void) {
         heap_transfers();
     }
 
+    /* With interrupts off, so an OS interrupt landing in its 2 ms (8191
+     * cycles, depending on when the bus lets the last transfers end) is not
+     * counted as the library's cost. */
+    int_Disable();
     {
         TIME_BEGIN(t);
         usb_Cleanup();
         TIME_END(t, "init/usb_cleanup_with_device");
     }
+    int_Enable();
     DONE();
     return 0;
 }

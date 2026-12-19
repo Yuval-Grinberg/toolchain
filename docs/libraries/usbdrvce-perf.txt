@@ -16,11 +16,11 @@ Enumeration of a full-speed device on the root port, in emulated time:
 ====================================  =========  ==========
 Step                                  48 MHz     6 MHz
 ====================================  =========  ==========
-plug to USB_DEVICE_CONNECTED_EVENT    20.17 ms   22.14 ms
+plug to USB_DEVICE_CONNECTED_EVENT    20.17 ms   22.18 ms
 reset pulse (USB 2.0 minimum: 50 ms)  55 ms      441 ms
 reset recovery (minimum: 10 ms)       101 ms     802 ms
 SET_ADDRESS recovery (minimum: 2 ms)  11 ms      87 ms
-CONNECTED to ENABLED, in all          276.75 ms  2209.45 ms
+CONNECTED to ENABLED, in all          276.76 ms  2209.46 ms
 ====================================  =========  ==========
 
 Deepest stack use measured in the library:
