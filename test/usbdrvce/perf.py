@@ -15,9 +15,11 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 HIGHER_IS_BETTER = {"B/s"}
-# permille shares where more is better, and bus gaps that USB 2.0 bounds from
-# below (a shorter gap is the risk; perf.* tests check the minimum itself)
-HIGHER_IS_BETTER_IDS = ("_on_time", "reset_pulse_ms_x100", "recovery_ms_x100")
+# permille shares and rates where more is better, and bus gaps that USB 2.0
+# bounds from below (a shorter gap is the risk; perf.* tests check the minimum
+# itself)
+HIGHER_IS_BETTER_IDS = ("_on_time", "_per_frame_x100", "reset_pulse_ms_x100",
+                        "recovery_ms_x100")
 DEFAULT_TOLERANCE = {"B/s": 0.02, "permille": 0.02}
 
 
