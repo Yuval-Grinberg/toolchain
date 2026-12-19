@@ -357,7 +357,7 @@ timerList:               .space 3
 timerArmed:              .space 1  ; non-zero while timer 2 match 1 may interrupt
 cxSetupResult:           .space 1  ; what the last setup wrote to the CX FIFO register
 resetList:               .space 3
-intrScheduled:           .space 3  ; interrupt endpoints linked into the periodic list
+periodicLinked:          .space 3  ; endpoints linked into the periodic list, of any type
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -632,7 +632,7 @@ assert (deviceStatus+1 == tempEndpointStatus)
 	ld	(deviceStatus), hl	;0
 	ld	(timerList), hl	;0
 	ld	(timerArmed), a	;0
-	ld	(intrScheduled), hl	;0
+	ld	(periodicLinked), hl	;0
 	dec	hl
 	ld	(asyncCleanupReady), hl	;-1
 	ld	(intrCleanupReady), hl	;-1
@@ -3185,9 +3185,12 @@ _CreateEndpoint.schedule:
 	ld	(iy + (endpoint.offset - endpoint)), a
 	jr	nz, _CreateEndpoint.notScheduled
 	; Linked into the periodic list: usb_PollTransfers walks it from now on.
-	ld	hl, (intrScheduled)	; inc/dec of hl keep the flags
+	; Whatever links an endpoint into the periodic list counts it here, and
+	; whatever unlinks it uncounts it: today only interrupt endpoints, but
+	; isochronous ones would be walked the same way (PF1).
+	ld	hl, (periodicLinked)	; inc/dec of hl keep the flags
 	inc	hl
-	ld	(intrScheduled), hl
+	ld	(periodicLinked), hl
 	ld	hl, USB_ERROR_SCHEDULE_FULL
 	ret
 _CreateEndpoint.notScheduled:
@@ -3296,9 +3299,9 @@ assert (~(CONTROL_TRANSFER | BULK_TRANSFER) & 1 << 0)
 	rrca
 assert (~ISOCHRONOUS_TRANSFER & 1 << 1)
 	jr	nc, _CleanupEndpoint.isoc
-	ld	hl, (intrScheduled)	; inc/dec of hl keep the flags (cf is used below)
+	ld	hl, (periodicLinked)	; inc/dec of hl keep the flags (cf is used below)
 	dec	hl
-	ld	(intrScheduled), hl
+	ld	(periodicLinked), hl
 assert (endpoint.interval+1 == endpoint.offset)
 	ld	bc, (ix + (endpoint.interval - endpoint))
 	sbc	hl, hl
@@ -3349,6 +3352,10 @@ _CleanupEndpoint.intr.gone:
 	ld	hl, intrCleanupPending
 	jr	_CleanupEndpoint.cleanup
 _CleanupEndpoint.isoc:
+	; Isochronous endpoints are never linked into the periodic list today
+	; (host role: _CreateEndpoint refuses them), so there is nothing to
+	; unlink or uncount.  One that is linked must be unlinked here and
+	; decrement periodicLinked.
 	cp	a, a
 	lea	hl, ix + (endpoint.base - endpoint)
 	pop	de
@@ -5250,10 +5257,10 @@ usb_PollTransfers.enabled:
 	ret	nz
 .equ usb_PollTransfers.enable, RET_NZ
 .equ usb_PollTransfers.disable, RET_OPCODE
-	; No interrupt endpoint is scheduled: the periodic walk would visit every
-	; frame list slot (about 18700 cycles) and find nothing (PF1).
-	ld	hl, (intrScheduled)
-	ld	a, (intrScheduled+2)
+	; No endpoint is linked into the periodic list: the walk would visit
+	; every frame list slot (about 18700 cycles) and find nothing (PF1).
+	ld	hl, (periodicLinked)
+	ld	a, (periodicLinked+2)
 	or	a, h
 	or	a, l
 	ret	z	; hl = 0, zf, cf = 0: what the walk returns when it finds nothing
