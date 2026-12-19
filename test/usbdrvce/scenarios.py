@@ -555,7 +555,6 @@ SCHED_FS_TESTS = [
     'sched.fs_interval4_matches_model',
 ]
 SCHED_B23 = "B23: replaced bulk/control endpoints are freed only when the device goes away"
-SCHED_B24 = "B24: low-speed IN charged 350 and OUT 348, the reverse of the comment and USB 2.0 5.11.3"
 
 
 def _sched_post_check(ctx):
@@ -1105,8 +1104,6 @@ ALL: List[Scenario] = [
         post_check=_sched_post_check,
         xfail={
             "sched.replaced_endpoints_freed": SCHED_B23,
-            "sched.ls_edge_in_matches_model": SCHED_B24,
-            "sched.ls_edge_out_matches_model": SCHED_B24,
         },
         expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
                   "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]

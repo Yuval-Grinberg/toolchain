@@ -3165,11 +3165,11 @@ _CreateEndpoint.intr:
 .rept 5-2
 	add	hl, hl
 .endr
-	ld	e, 348-0x100
+	ld	e, 350-0x100	; out
 	inc	d
 	bit_mask	endpoint.transferInfo.dir, (iy + (endpoint.transferInfo - endpoint))
 	jr	z, _CreateEndpoint.schedule
-	ld	e, 350-0x100
+	ld	e, 348-0x100	; in
 _CreateEndpoint.schedule:
 	; With USB_INIT_FLSZ_0, _ScheduleEndpoint is just "scf; ret" and leaves de
 	; holding the bit time above instead of the endpoint: keep it here.
