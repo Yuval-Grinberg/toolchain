@@ -418,6 +418,54 @@ class LoopbackDevice(Device):
         return TransferStatus.COMPLETED, bytes([self.interrupt_polls & 0xFF])
 
 
+class MixDevice(LoopbackDevice):
+    """LoopbackDevice (bulk 0x02 -> 0x81, NAK when empty) plus a second bulk
+    OUT stream on 0x06 that is only counted, and `interrupts` interrupt IN
+    endpoints 0x88, 0x89, ... at interval 1 answering 8 bytes (Phase 3c
+    BW-mix). `polls[ep]` holds each poll's frame number; `stream_frames[ep]`
+    the [frame, bytes] of each bulk OUT stream (2 and 6), merged as in
+    bulk_frames; `sink` what arrived on 0x06."""
+
+    def __init__(self, interrupts: int = 8, **kw):
+        super().__init__(nak_when_empty=True, **kw)
+        eps = (endpoint_descriptor(0x81, 2, 64) + endpoint_descriptor(0x02, 2, 64) +
+               endpoint_descriptor(0x06, 2, 64) +
+               b"".join(endpoint_descriptor(0x88 + i, 3, 8, 1) for i in range(interrupts)))
+        self.configs = [configuration_descriptor(
+            1, interface_descriptor(0, endpoints=3 + interrupts) + eps)]
+        self.polls: Dict[int, List[int]] = {}
+        self.stream_frames: Dict[int, List[List[int]]] = {2: [], 6: []}
+        self.sink = bytearray()
+        self.endpoints[(6, 0)] = self._sink_out
+        for i in range(interrupts):
+            self.polls[8 + i] = []
+            self.endpoints[(8 + i, 1)] = self._make_poll(8 + i)
+
+    def _make_poll(self, ep):
+        def handler(ev: Event):
+            self.polls[ep].append(ev.frindex >> 3)
+            return TransferStatus.COMPLETED, bytes([ep]) + bytes(7)
+        return handler
+
+    def _stream_count(self, ep: int, ev: Event, nbytes: int) -> None:
+        frames, frame = self.stream_frames[ep], ev.frindex >> 3
+        if frames and frames[-1][0] == frame:
+            frames[-1][1] += nbytes
+        else:
+            frames.append([frame, nbytes])
+
+    def _bulk_out(self, ev: Event):
+        self._stream_count(2, ev, ev.length if ev.buffer else 0)
+        return super()._bulk_out(ev)
+
+    def _sink_out(self, ev: Event):
+        data = ev.buffer[:ev.length] if ev.buffer else b""
+        self._stream_count(6, ev, len(data))
+        self._count_frame(ev, len(data))
+        self.sink += data
+        return TransferStatus.COMPLETED, None
+
+
 class VendorTestDevice(LoopbackDevice):
     """LoopbackDevice plus vendor requests that script control-pipe faults.
 
