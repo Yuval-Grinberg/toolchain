@@ -22,8 +22,10 @@ int main(void) {
     NOTE("stopwatch read cost %lu cycles", (unsigned long)usbtest_read_cost);
     {
         /* Exact in CEmu. On hardware a single read can take one more round of
-         * timer_GetSafe (about 18 cycles, OS 5.8.1), so the cheapest of 16
-         * windows must be 0, within a few cycles; NOTE the dearest. */
+         * timer_GetSafe (about 18 cycles), and the same two reads cost a
+         * different amount at another place in flash (OS 5.8.1: 345 cycles
+         * in the calibration function, 377 inline; empty windows -18 and
+         * +11 in two builds), so allow WINDOW_TOL; NOTE the dearest. */
         int32_t lo = INT32_MAX, hi = INT32_MIN;
         for (uint8_t i = 0; i < 16; i++) {
             uint32_t t0 = usbtest_now();
@@ -33,7 +35,12 @@ int main(void) {
         }
         value = (uint32_t)lo;
         NOTE("empty windows over 16: min %ld max %ld cycles", (long)lo, (long)hi);
-        CHECK("timing.empty_window_is_zero", lo + 4 <= 8 && lo >= -4,
+#ifdef USBTEST_HW
+#define WINDOW_TOL 48
+#else
+#define WINDOW_TOL 4
+#endif
+        CHECK("timing.empty_window_is_zero", lo <= WINDOW_TOL && lo >= -WINDOW_TOL,
               "empty window %ld cycles", (long)lo);
     }
     {

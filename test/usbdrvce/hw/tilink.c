@@ -5,6 +5,8 @@
  *   tilink probe               is the calculator there and ready? (OS, hw)
  *   tilink send FILE...        send programs, AppVars or groups (.8xg)
  *   tilink recv NAME OUT.8xv   receive the AppVar NAME (e.g. UTLOG)
+ *   tilink ls                  list variables: name, type, size, RAM or archive
+ *   tilink del TYPE NAME...    delete variables; TYPE is prgm, protprgm or appvar
  *
  * The calculator must be on the home screen (not in Cesium or a program).
  * Nothing here prints the calculator's ID (CalcInfos.main_calc_id and
@@ -20,6 +22,21 @@
 #include <tilp2/tifiles.h>
 
 #define APPVAR 0x15 /* TI84p_APPV */
+#define PRGM 0x05     /* TI84p_PRGM */
+#define PROTPRGM 0x06 /* TI84p_PPGM */
+
+static void list_node(GNode *node, gpointer data) {
+    (void)data;
+    VarEntry *ve = node->data;
+    if (ve && ve->name[0]) {
+        char *name = ticonv_varname_to_utf8(CALC_TI84PCE_USB, ve->name, ve->type);
+        printf("%-9s %-8s %6u %s\n", name ? name : ve->name,
+               tifiles_vartype2string(CALC_TI84PCE_USB, ve->type), (unsigned)ve->size,
+               ve->attr == ATTRB_ARCHIVED ? "archive" : "RAM");
+        ticonv_utf8_free(name);
+    }
+    g_node_children_foreach(node, G_TRAVERSE_ALL, list_node, NULL);
+}
 
 static int fail(const char *what, int err) {
     char *msg = NULL;
@@ -33,7 +50,7 @@ static int fail(const char *what, int err) {
 
 int main(int argc, char **argv) {
     if (argc < 2) {
-        fprintf(stderr, "usage: tilink probe | send FILE... | recv NAME OUT\n");
+        fprintf(stderr, "usage: tilink probe | send FILE... | recv NAME OUT | ls | del TYPE NAME...\n");
         return 2;
     }
     ticables_library_init();
@@ -80,6 +97,33 @@ int main(int argc, char **argv) {
             status = fail(argv[2], err);
         } else {
             printf("received %s -> %s\n", argv[2], argv[3]);
+        }
+    } else if (!strcmp(argv[1], "ls")) {
+        GNode *vars = NULL, *apps = NULL;
+        if ((err = ticalcs_calc_get_dirlist(calc, &vars, &apps))) {
+            status = fail("list", err);
+        } else {
+            g_node_children_foreach(vars, G_TRAVERSE_ALL, list_node, NULL);
+            ticalcs_dirlist_destroy(&vars);
+            ticalcs_dirlist_destroy(&apps);
+        }
+    } else if (!strcmp(argv[1], "del") && argc >= 4) {
+        uint8_t type = !strcmp(argv[2], "prgm") ? PRGM : !strcmp(argv[2], "protprgm") ? PROTPRGM
+                     : !strcmp(argv[2], "appvar") ? APPVAR : 0;
+        if (!type) {
+            fprintf(stderr, "tilink: TYPE is prgm, protprgm or appvar\n");
+            status = 2;
+        }
+        for (int i = 3; i < argc && !status; i++) {
+            VarRequest var;
+            memset(&var, 0, sizeof var);
+            snprintf(var.name, sizeof var.name, "%s", argv[i]);
+            var.type = type;
+            if ((err = ticalcs_calc_del_var(calc, &var))) {
+                status = fail(argv[i], err);
+            } else {
+                printf("deleted %s\n", argv[i]);
+            }
         }
     } else {
         fprintf(stderr, "tilink: unknown command\n");
