@@ -692,12 +692,12 @@ ALL: List[Scenario] = [
         expected=["intr.configured", "intr.interval_rounding", "intr.transfers_complete",
                   "intr.poll_skips_empty_periodic_list", "frame.advances_once_per_ms", "frame.low_bits_zero_at_full_speed",
                   "intr.flsz0_init", "intr.flsz0_set_configuration_is_schedule_full",
+                  "intr.flsz0_device_usable_after_failure",
                   "isoc.set_configuration_with_isoc_in_alt0",
                   "intr.ep1_polled_every_1_frames", "intr.ep2_polled_every_8_frames",
                   "intr.ep3_polled_every_32_frames", "intr.ep4_polled_every_128_frames"],
         post_check=_intr_post_check,
         xfail={
-            "intr.flsz0_set_configuration_is_schedule_full": "D15",
             "isoc.set_configuration_with_isoc_in_alt0": "D4",
         },
         timeout_ms=30000,

@@ -1519,7 +1519,7 @@ assert (configurationDescriptor.bNumInterfaces+1 == configurationDescriptor.bCon
 	call	_ParseInterfaceDescriptors.host
 	pop	bc
 	pop	ix
-	jp	nz, _Error.INVALID_PARAM
+	call	nz, usb_SetConfiguration.parseFailed
 	call	_Alloc32Align32
 	jp	nz, _Error.NO_MEMORY
 	ld	e, d
@@ -1576,6 +1576,12 @@ usb_SetConfiguration.schedule:
 	push	hl
 	call	usb_ScheduleControlTransfer
 	jp	usb_Transfer.return
+; Called with nz after _ParseInterfaceDescriptors failed (sp is restored from
+; ix on the way out): invalid descriptors are INVALID_PARAM, and an endpoint
+; that could not be created gives its own error, e.g. SCHEDULE_FULL (F11).
+usb_SetConfiguration.parseFailed:
+	jp	c, _Error.INVALID_PARAM
+	jp	_Error.return
 
 ;-------------------------------------------------------------------------------
 usb_GetInterface:
@@ -1618,7 +1624,7 @@ assert (interfaceDescriptor.bInterfaceNumber+1 == interfaceDescriptor.bAlternate
 	call	_ParseInterfaceDescriptors.dec
 	pop	bc
 	pop	ix
-	jp	nz, _Error.INVALID_PARAM
+	call	nz, usb_SetConfiguration.parseFailed
 	call	_Alloc32Align32
 	jp	nz, _Error.NO_MEMORY
 	ld	e, d
@@ -3376,7 +3382,8 @@ _CleanupEndpoint.popreturn:
 ;  iy = device
 ; Output:
 ;  zf = valid
-;  a = 0 | ?
+;  cf = invalid descriptors, if nz
+;  a = 0 | ? | error, if nz and nc: an endpoint could not be created (F11)
 ;  bc = ?
 ;  de = ? and $FFFF
 ;  hl = ? and $FFFF
@@ -3413,10 +3420,10 @@ _ParseInterfaceDescriptors.endpoint:
 	lea	de, ix+0
 	call	_CreateEndpoint
 	pop	iy
+	jr	nz, _ParseInterfaceDescriptors.endpointFailed
 	pop	hl
 	pop	de
 	pop	bc
-	ret	nz
 	dec	c
 _ParseInterfaceDescriptors.next:
 	add	ix, de
@@ -3448,6 +3455,13 @@ _ParseInterfaceDescriptors.enter:
 	jr	nz, _ParseInterfaceDescriptors.next
 	ld	c, (ix + interfaceDescriptor.bNumEndpoints)
 	djnz	_ParseInterfaceDescriptors.next
+	ret
+_ParseInterfaceDescriptors.endpointFailed:
+	pop	de
+	pop	de
+	pop	bc
+	ld	a, l	; _CreateEndpoint's error, not 0
+	or	a, a	; nz, nc
 	ret
 
 ;-------------------------------------------------------------------------------

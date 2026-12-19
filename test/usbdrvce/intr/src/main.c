@@ -139,6 +139,15 @@ int main(void) {
         error = configure();
         CHECK("intr.flsz0_set_configuration_is_schedule_full", error == USB_ERROR_SCHEDULE_FULL,
               "SetConfiguration with an interrupt endpoint -> %d", error);
+        /* F11 returns the endpoint's error from deeper in the parse: the
+         * device must still answer on its default control pipe. */
+        {
+            static uint8_t desc[18];
+            size_t got = 0;
+            error = usb_GetDescriptor(device, USB_DEVICE_DESCRIPTOR, 0, desc, sizeof(desc), &got);
+            CHECK("intr.flsz0_device_usable_after_failure", error == USB_SUCCESS && got == sizeof(desc),
+                  "GET_DESCRIPTOR -> %d, %u bytes", error, (unsigned)got);
+        }
         unplug();
     }
     usb_Cleanup();
