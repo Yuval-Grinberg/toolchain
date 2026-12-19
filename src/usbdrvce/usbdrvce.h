@@ -46,7 +46,7 @@ typedef enum usb_init_flags {
                                               of a configuration with an
                                               interrupt endpoint (every hub
                                               has one) then fails with
-                                              USB_ERROR_INVALID_PARAM. */
+                                              USB_ERROR_SCHEDULE_FULL. */
 #define USB_INIT_ASST(x) (((x) & 3) <<  8)
   USB_INIT_ASST_0 = USB_INIT_ASST(0), /**< Init Async Sched Sleep Timer to 0. */
   USB_INIT_ASST_1 = USB_INIT_ASST(1), /**< Init Async Sched Sleep Timer to 1. */
@@ -552,11 +552,11 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * #define usb_callback_data_t struct mystruct
  * #include <usbdrvce.h>
  * \endcode
- * @return Return USB_SUCCESS to go on.  Any other value stops event handling
- * at once: usb_HandleEvents() (or usb_WaitForEvents(), or the blocking
- * function that was waiting) returns that value.  This includes USB_IGNORE,
- * except for USB_DEFAULT_SETUP_EVENT, where it means that the callback
- * answered the request itself.
+ * @return Return USB_SUCCESS (or USB_IGNORE, which means the same) to go on.
+ * For USB_DEFAULT_SETUP_EVENT, USB_IGNORE instead means that the callback
+ * answered the request itself.  Any other value stops event handling at once:
+ * usb_HandleEvents() (or usb_WaitForEvents(), or the blocking function that
+ * was waiting) returns that value.
  */
 typedef usb_error_t (*usb_event_callback_t)(usb_event_t event, void *event_data,
                                             usb_callback_data_t *callback_data);

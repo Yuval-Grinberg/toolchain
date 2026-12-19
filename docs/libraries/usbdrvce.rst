@@ -48,9 +48,9 @@ The callback given to :code:`usb_Init()` receives every event, with its :code:`u
 - In the device role, :code:`USB_DEFAULT_SETUP_EVENT` for every setup packet from the host, and :code:`USB_HOST_CONFIGURE_EVENT` when the host selects a configuration.
 - The raw interrupt events (:code:`USB_DEVICE_INTERRUPT` onwards) for every interrupt of their kind, in every build.
 
-The callback must return :code:`USB_SUCCESS` for every event it does not handle.
-Any other value, including :code:`USB_IGNORE`, stops event handling, and the function that called the callback returns that value.
-The one exception is :code:`USB_DEFAULT_SETUP_EVENT`, where :code:`USB_IGNORE` means that the callback has answered the request itself.
+The callback returns :code:`USB_SUCCESS`, or :code:`USB_IGNORE`, which means the same, to go on; it must do so for every event it does not handle.
+For :code:`USB_DEFAULT_SETUP_EVENT`, :code:`USB_IGNORE` instead means that the callback has answered the request itself.
+Any other value stops event handling, and the function that called the callback returns that value.
 
 Roles
 ^^^^^
@@ -120,7 +120,7 @@ It does not answer GET_INTERFACE or SET_INTERFACE: a device with alternate setti
 Disabled frame list
 ^^^^^^^^^^^^^^^^^^^
 
-With :code:`USB_INIT_FLSZ_0`, interrupt endpoints, and so hubs, cannot be used: :code:`usb_SetConfiguration()` of a configuration with an interrupt endpoint returns :code:`USB_ERROR_INVALID_PARAM`.
+With :code:`USB_INIT_FLSZ_0`, interrupt endpoints, and so hubs, cannot be used: :code:`usb_SetConfiguration()` of a configuration with an interrupt endpoint returns :code:`USB_ERROR_SCHEDULE_FULL`.
 
 Hubs with more than 7 ports
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^
