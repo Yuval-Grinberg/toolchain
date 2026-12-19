@@ -169,6 +169,19 @@ int main(void) {
         return 0;
     }
 
+    /* M3: msd_Open's control requests must not leave a timeout timer
+     * running; it would fire about 1 s later inside whatever call runs. */
+    {
+        uint32_t start = usb_GetCycleCounter();
+        usb_error_t events = USB_SUCCESS;
+        while (events == USB_SUCCESS && usbtest_ms_since(start) < 1200) {
+            events = usb_HandleEvents();
+        }
+        CHECK("msd.no_stray_timeout", events == USB_SUCCESS,
+              "usb_HandleEvents -> %d after %lu ms", events,
+              (unsigned long)usbtest_ms_since(start));
+    }
+
     error = msd_Info(&msd, &info);
     CHECK("msd.info_block_size", error == MSD_SUCCESS && info.bsize == MSD_BLOCK_SIZE,
           "-> %d, bsize %lu", error, (unsigned long)info.bsize);
