@@ -87,7 +87,7 @@ class MsdDevice(Device):
     def _bulk(self, ev: Event, reply: Event, buf: bytearray):
         n = ev.length
         if self.state == COMMAND:
-            if (buf[:4] != b"USBC" or (buf[12] & 0x7F) != 0 or buf[13] != 0 or
+            if (len(buf) < 31 or buf[:4] != b"USBC" or (buf[12] & 0x7F) != 0 or buf[13] != 0 or
                     buf[14] == 0 or buf[14] > 0x10):
                 return self._done(reply, ev)
             self.tag, self.length = struct.unpack_from("<II", buf, 4)

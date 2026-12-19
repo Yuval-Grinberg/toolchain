@@ -6,6 +6,8 @@
  *   mode 1, device role: srldrvce's own CDC descriptors, driven by the
  *          scripted host, which sets the line coding and sends a message
  *          that this program echoes back.
+ *   mode 2, host role, Phase 3c BW-class: echo 16 KiB through the CDC model
+ *          as fast as srl_Write and srl_Read allow, checked byte for byte.
  * srl_Open is called from main: the header says not to call it from an
  * event handler.
  */
@@ -152,6 +154,62 @@ static void device_role(void) {
     srl_Close(&srl);
 }
 
+/* BW-class: SRL_BW bytes of the pattern i*13+7 out and back, streaming. */
+#define SRL_BW 16384
+
+static void host_bw(void) {
+    static uint8_t pattern[256], in[256];
+    size_t sent = 0, got = 0, bad = SRL_BW;
+    srl_error_t error;
+
+    REQUEST("plug");
+    usbtest_wait(&enabled, 3000);
+    error = enabled ? srl_Open(&srl, device, srl_buffer, sizeof(srl_buffer), SRL_INTERFACE_ANY,
+                               115200)
+                    : SRL_ERROR_INVALID_DEVICE;
+    CHECK("srlbw.open", error == SRL_SUCCESS, "-> %d", error);
+    if (error != SRL_SUCCESS) {
+        return;
+    }
+    usbtest_stopwatch_start();
+    for (unsigned i = 0; i < sizeof(pattern); i++) {
+        pattern[i] = (uint8_t)(i * 13 + 7);
+    }
+    uint32_t start = usbtest_now();
+    while (got < SRL_BW && usbtest_now() - start < 20UL * 48000000) {
+        if (sent < SRL_BW) {
+            size_t off = sent % sizeof(pattern), n = sizeof(pattern) - off;
+            if (n > SRL_BW - sent) {
+                n = SRL_BW - sent;
+            }
+            int w = srl_Write(&srl, pattern + off, n);
+            if (w < 0) {
+                NOTE("srl_Write -> %d", w);
+                break;
+            }
+            sent += (size_t)w;
+        }
+        int r = srl_Read(&srl, in, sizeof(in));
+        if (r < 0) {
+            NOTE("srl_Read -> %d", r);
+            break;
+        }
+        for (int i = 0; i < r; i++, got++) {
+            if (in[i] != pattern[got % sizeof(pattern)] && bad == SRL_BW) {
+                bad = got;
+            }
+        }
+        usb_HandleEvents();
+    }
+    uint32_t c = usbtest_now() - start;
+    CHECK("srlbw.echo_16384_intact", got == SRL_BW && bad == SRL_BW,
+          "%u of %u back, first bad %u", (unsigned)got, SRL_BW, (unsigned)bad);
+    METRIC_TOL("srlbw/echo_16384_Bps", (uint32_t)((uint64_t)SRL_BW * 48000000 / (c ? c : 1)),
+               "B/s", "0.1");
+    REQUEST("unplug");
+    usbtest_wait(&disconnected, 1000);
+}
+
 int main(void) {
     unsigned mode;
     usb_error_t error;
@@ -162,6 +220,8 @@ int main(void) {
     CHECK("srl.init", error == USB_SUCCESS, "usb_Init -> %d", error);
     if (mode == 0) {
         host_role();
+    } else if (mode == 2) {
+        host_bw();
     } else {
         device_role();
     }

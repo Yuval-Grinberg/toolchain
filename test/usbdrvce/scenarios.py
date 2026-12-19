@@ -946,6 +946,25 @@ ALL: List[Scenario] = [
         timeout_ms=120000,
     ),
     Scenario(
+        # Phase 3c BW-class: msddrvce sequential reads and writes.
+        name="msd-bw",
+        program="msd",
+        factory=_msd_device,
+        params={"bw": 1},
+        expected=["msd.open", "msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
+                  "msdbw.write_by_8_intact", "msdbw.write_by_1_intact"],
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # Phase 3c BW-class: srldrvce echo through the CDC-ACM model.
+        name="srl-bw",
+        program="srl",
+        factory=CdcAcmDevice,
+        params={"mode": 2},
+        expected=["srl.init", "srlbw.open", "srlbw.echo_16384_intact"],
+        timeout_ms=120000,
+    ),
+    Scenario(
         # Phase 3c BW-sched: the periodic bandwidth bookkeeping, full speed.
         name="sched-fs",
         program="sched",
