@@ -1210,9 +1210,13 @@ ALL: List[Scenario] = [
         program="bwdev",
         factory=lambda: Host(lambda host: _bwdev_script(host, 16)),
         params={"kib": 16},
-        hw_params={"kib": 256},
-        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256)),
-        hw_steps=("Device role, 256 KiB each way: the throughput is the point. In WSL, first run `sudo python3 pc/hw/pc_host.py bw-dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`), wait until pc_host prints the 'device ...' line, and only then press [enter] on the calculator. The streams take a few seconds; pc_host prints its results with the rates and writes output/bw-dev-host.json. Press [enter] at the program's summary, unplug, and receive its log LBWDEV as output/bw-dev-UTLOG.8xv."),
+        # On the calculator with the ready handshake (sync): a PC sends
+        # SET_CONFIGURATION twice, and a stream started between the two was
+        # cancelled (D30).  In CEmu (one SET_CONFIGURATION) without it, so
+        # the unsynchronised path stays covered.
+        hw_params={"kib": 256, "sync": 1},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, sync=True)),
+        hw_steps=("Device role, 256 KiB each way: the throughput is the point. In WSL, first run `sudo python3 pc/hw/pc_host.py bw-dev --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`), wait until pc_host prints the 'device ...' line, then press [enter] on the calculator (the streams wait for the PC's ready request, so a quick press is fine). The streams take a few seconds; pc_host prints its results with the rates and writes output/bw-dev-host.json. Press [enter] at the program's summary, unplug, and receive its log LBWDEV as output/bw-dev-UTLOG.8xv."),
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
@@ -1229,7 +1233,7 @@ ALL: List[Scenario] = [
         params={"kib": 16},
         hw_params={"kib": 256},
         hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, burst=True)),
-        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-burst --out output`: the PC queues the stream back to back. Receive the log LBWDEV as output/bw-dev-burst-UTLOG.8xv."),
+        hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-burst --out output`: the PC queues the stream back to back. No ready handshake here (bw-dev-sync is this run with it): wait 2 s after pc_host's 'device ...' line before pressing [enter], or the stream can start before the PC's second SET_CONFIGURATION cancels it (D30). Receive the log LBWDEV as output/bw-dev-burst-UTLOG.8xv."),
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
