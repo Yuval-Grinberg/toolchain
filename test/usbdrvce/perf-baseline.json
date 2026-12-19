@@ -1,4 +1,28 @@
 {
+ "os-device/os/link_send_ms": {
+  "value": 2160,
+  "unit": "ms",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "os-host/os/link_send_ms": {
+  "value": 2160,
+  "unit": "ms",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "os-idle/os/link_send_ms": {
+  "value": 2170,
+  "unit": "ms",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "os-none/os/link_send_ms": {
+  "value": 2160,
+  "unit": "ms",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
  "perf-6mhz/enum/connected_to_enabled_ms_x100": {
   "value": 23863.0,
   "unit": "ms/100",
@@ -50,6 +74,36 @@
  "perf-6mhz/init/usb_init": {
   "value": 190192.0,
   "unit": "cycles",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-6mhz/mem/heap_device_blocks32": {
+  "value": 3.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-6mhz/mem/heap_device_blocks64": {
+  "value": 1.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-6mhz/mem/heap_device_bytes": {
+  "value": 160.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-6mhz/mem/heap_free_blocks32": {
+  "value": 371.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-6mhz/mem/heap_free_blocks64": {
+  "value": 62.0,
+  "unit": "blocks",
   "tolerance": 0.0,
   "better": "lower"
  },
@@ -116,6 +170,36 @@
  "perf-flash10/init/usb_init": {
   "value": 190768.0,
   "unit": "cycles",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-flash10/mem/heap_device_blocks32": {
+  "value": 3.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-flash10/mem/heap_device_blocks64": {
+  "value": 1.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-flash10/mem/heap_device_bytes": {
+  "value": 160.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-flash10/mem/heap_free_blocks32": {
+  "value": 371.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf-flash10/mem/heap_free_blocks64": {
+  "value": 62.0,
+  "unit": "blocks",
   "tolerance": 0.0,
   "better": "lower"
  },
@@ -390,7 +474,7 @@
   "better": "lower"
  },
  "perf/ctrl/no_data_blocking": {
-  "value": 36471.0,
+  "value": 74694.0,
   "unit": "cycles",
   "tolerance": 1.0,
   "better": "lower"
@@ -464,6 +548,126 @@
  "perf/init/usb_init": {
   "value": 190768.0,
   "unit": "cycles",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_21504_blocks32": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_21504_blocks64": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_21504_bytes": {
+  "value": 0.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_64_blocks32": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_64_blocks64": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_after_in_64_bytes": {
+  "value": 0.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_device_blocks32": {
+  "value": 3.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_device_blocks64": {
+  "value": 1.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_device_bytes": {
+  "value": 160.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_free_blocks32": {
+  "value": 371.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_free_blocks64": {
+  "value": 62.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_21504_blocks32": {
+  "value": 2.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_21504_blocks64": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_21504_bytes": {
+  "value": 64.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_64_blocks32": {
+  "value": 1.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_64_blocks64": {
+  "value": 0.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_pending_in_64_bytes": {
+  "value": 32.0,
+  "unit": "bytes",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_set_configuration_blocks32": {
+  "value": 2.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_set_configuration_blocks64": {
+  "value": 2.0,
+  "unit": "blocks",
+  "tolerance": 0.0,
+  "better": "lower"
+ },
+ "perf/mem/heap_set_configuration_bytes": {
+  "value": 192.0,
+  "unit": "bytes",
   "tolerance": 0.0,
   "better": "lower"
  },

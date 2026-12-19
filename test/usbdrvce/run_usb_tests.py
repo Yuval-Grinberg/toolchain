@@ -34,6 +34,7 @@ sys.path.insert(0, os.path.join(HERE, "harness"))
 
 from cemu_usb_peer import BridgeServer, Headless  # noqa: E402
 from cemu_usb_peer.headless import HeadlessError  # noqa: E402
+import libprofile  # noqa: E402
 import perf  # noqa: E402
 import scenarios  # noqa: E402
 
@@ -86,7 +87,13 @@ class Context:
         self.h.cmd(f"poke {addr:06X} 01")
 
     def param(self, name: str, addr: int, default: int) -> None:
-        value = int(self.params.get(name, default))
+        """A scenario's or the command line's value; "sym_<name>" is the
+        library's absolute symbol <name> from usbdrvce.o (default if absent)."""
+        if name.startswith("sym_") and name not in self.params:
+            value = libprofile.absolute_symbol(name[4:])
+            value = default if value is None else value
+        else:
+            value = int(self.params.get(name, default))
         self.h.cmd(f"poke {addr + 1:06X} {value & 0xFF:02X}{value >> 8 & 0xFF:02X}{value >> 16 & 0xFF:02X}")
         self.h.cmd(f"poke {addr:06X} 01")
 
