@@ -21,6 +21,18 @@ This means that future library versions may create backward-incompatible changes
 .. contents:: :local:
    :depth: 3
 
+Known issues
+------------
+
+These are known library behaviours. Until the library changes, write your program to handle them:
+
+* After a serial device is unplugged, :code:`srl_Read` and :code:`srl_Write` return 249, not :code:`SRL_ERROR_DEVICE_DISCONNECTED` (-7).
+  The error is stored as one byte of a larger field, so a check for a negative result misses it, and 249 looks like a byte count.
+  Detect the disconnect with :code:`USB_DEVICE_DISCONNECTED_EVENT` in your USB event handler, and stop using the device (call :code:`srl_Close`) there.
+* When a device is unplugged while it is open, the :code:`usb_HandleEvents` call that processes the unplug can return a non-zero value that is not a :code:`usb_error_t`.
+  The library's internal transfer callbacks return their result in the wrong register.
+  The :code:`USB_DEVICE_DISCONNECTED_EVENT` is still delivered, so handle the disconnect there, not through this return value.
+
 API Documentation
 -----------------
 
