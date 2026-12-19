@@ -569,7 +569,7 @@ ALL: List[Scenario] = [
                   "init.cycle_counter_advances", "init.counter_rate", "init.handle_events_idle",
                   "init.system_after_cleanup", "init.reinit", "init.null_callback",
                   "init.timer3_interrupt_is_system_error", "init.handle_events_after_cleanup_is_system",
-                  "init.timer3_handle_events_is_system_error"],
+                  "init.timer3_handle_events_is_system_error", "init.masked_idle_not_dispatched"],
         xfail={
             "init.handle_events_after_cleanup_is_system": "D29",
             "init.timer3_handle_events_is_system_error": "D29",
@@ -599,7 +599,7 @@ ALL: List[Scenario] = [
         factory=lambda: LoopbackDevice(),
         expected=["replug.host_role", "replug.enabled", "replug.busy_enabled", "replug.busy_enabled_answers",
                   "replug.busy_disabled", "replug.busy_disabled_answers",
-                  "replug.busy_adapter", "replug.busy_adapter_answers"],
+                  "replug.busy_adapter", "replug.busy_adapter_answers", "replug.no_masked_events"],
         hw_steps=("Needs a USB device that enumerates (flash drive, keyboard, mouse) and a "
                   "USB OTG adapter for it (the kind that makes the calculator the host, "
                   "with the ID pin grounded; not a computer, not a plain cable). Start with "

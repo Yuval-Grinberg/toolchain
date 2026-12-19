@@ -70,6 +70,16 @@ int main(void) {
             NOTE("events of the first usb_HandleEvents calls (5 ms pump): %s", list);
             usb_state("after them");
         }
+        {
+            /* usb_Init masks device Idle: on hardware it is pending with a
+             * cable plugged in, and must not be dispatched along with the
+             * Wakeup that is. */
+            bool idle = false;
+            for (uint8_t i = 0; i < first_pump_len; i++) {
+                idle |= first_pump_events[i] == USB_DEVICE_IDLE_INTERRUPT;
+            }
+            CHECK("init.masked_idle_not_dispatched", !idle, "IDLE dispatched by the first pump");
+        }
         uint32_t ms = (b - a) / 48000u;
         CHECK("init.cycle_counter_advances", ms >= 5 && ms <= 7, "5 ms pump took %lu ms",
               (unsigned long)ms);
