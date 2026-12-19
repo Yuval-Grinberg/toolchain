@@ -71,6 +71,7 @@ The library keeps all its state in fixed areas of RAM, chosen with the :code:`us
 
 Devices, transfers and the like come from 32 byte blocks; endpoints from 64 byte blocks.
 When none is left, the function that needed one returns :code:`USB_ERROR_NO_MEMORY`.
+The Performance section below gives how many blocks each takes.
 
 Transfers and retries
 ^^^^^^^^^^^^^^^^^^^^^
