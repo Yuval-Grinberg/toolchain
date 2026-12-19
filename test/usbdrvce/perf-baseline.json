@@ -252,7 +252,7 @@
   "better": "lower"
  },
  "bw-bulk/bw_out_20480.cpu_busy": {
-  "value": 78,
+  "value": 69,
   "unit": "permille",
   "tolerance": 0.1,
   "better": "lower"
@@ -618,9 +618,33 @@
   "better": "higher"
  },
  "intr/events/poll_transfers_after_intr_unplug": {
-  "value": 283.0,
+  "value": 319.0,
   "unit": "cycles",
   "tolerance": 0.0,
+  "better": "lower"
+ },
+ "msd-bw/msdbw/read_by_1_Bps": {
+  "value": 194404.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "msd-bw/msdbw/read_by_1_cycles_per_call": {
+  "value": 126416.0,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "msd-bw/msdbw/read_by_8_Bps": {
+  "value": 743431.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "msd-bw/msdbw/read_by_8_cycles_per_call": {
+  "value": 264460.0,
+  "unit": "cycles",
+  "tolerance": 0.1,
   "better": "lower"
  },
  "msd-bw/msdbw/write_by_1_Bps": {
@@ -631,6 +655,18 @@
  },
  "msd-bw/msdbw/write_by_1_cycles_per_call": {
   "value": 130061.0,
+  "unit": "cycles",
+  "tolerance": 0.1,
+  "better": "lower"
+ },
+ "msd-bw/msdbw/write_by_8_Bps": {
+  "value": 682816.0,
+  "unit": "B/s",
+  "tolerance": 0.1,
+  "better": "higher"
+ },
+ "msd-bw/msdbw/write_by_8_cycles_per_call": {
+  "value": 287936.0,
   "unit": "cycles",
   "tolerance": 0.1,
   "better": "lower"

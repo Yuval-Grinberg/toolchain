@@ -558,8 +558,6 @@ SCHED_FS_TESTS = [
     'sched.fs_interval2_matches_model',
     'sched.fs_interval4_matches_model',
 ]
-SCHED_B23 = "B23: replaced bulk/control endpoints are freed only when the device goes away"
-SCHED_B24 = "B24: low-speed IN charged 350 and OUT 348, the reverse of the comment and USB 2.0 5.11.3"
 
 
 def _sched_post_check(ctx):
@@ -762,10 +760,6 @@ def msd_image() -> bytes:
     mbr[510:512] = b"\x55\xaa"
     image[:512] = mbr
     return bytes(image)
-
-
-M3 = ("M3: msddrvce leaves its control-request timeout running; it fires 1 s later "
-      "(F4) and its error aborts the msddrvce call then running (decision pending)")
 
 
 def _msd_device():
@@ -1091,11 +1085,6 @@ ALL: List[Scenario] = [
         params={"bw": 1},
         expected=["msd.open", "msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
                   "msdbw.write_by_8_intact", "msdbw.write_by_1_intact"],
-        # M3: msddrvce never stops its 1 s control-request timer; with F4's
-        # working timers it fires during the reads and its error aborts them.
-        # (the last run, after msddrvce has recovered, passes)
-        xfail={t: M3 for t in ("msdbw.read_by_1_intact", "msdbw.read_by_8_intact",
-                               "msdbw.write_by_8_intact")},
         timeout_ms=300000,
     ),
     Scenario(
@@ -1115,8 +1104,7 @@ ALL: List[Scenario] = [
         factories={"full": lambda: Device()},
         params={"low": 0},
         post_check=_sched_post_check,
-        # B13 and B15 (master's hangs here) are fixed on this branch.
-        xfail={"sched.replaced_endpoints_freed": SCHED_B23},
+        # B13, B15 and B23 (failures on master) are fixed on this branch.
         expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
                   "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
                  + [f"sched.fs_{n}_matches_model" for n in
@@ -1130,11 +1118,6 @@ ALL: List[Scenario] = [
         factories={"low": lambda: Device(device_desc=device_descriptor(mps0=8), speed=Speed.LOW)},
         params={"low": 1},
         post_check=_sched_post_check,
-        xfail={
-            "sched.replaced_endpoints_freed": SCHED_B23,
-            "sched.ls_edge_in_matches_model": SCHED_B24,
-            "sched.ls_edge_out_matches_model": SCHED_B24,
-        },
         expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
                   "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
                  + [f"sched.ls_{n}_matches_model" for n in
@@ -1198,7 +1181,8 @@ ALL: List[Scenario] = [
         name="msd",
         program="msd",
         factory=_msd_device,
-        expected=["msd.open", "msd.info_block_size", "msd.info_block_count", "msd.read_one",
+        expected=["msd.open", "msd.no_stray_timeout", "msd.info_block_size",
+                  "msd.info_block_count", "msd.read_one",
                   "msd.read_four", "msd.read_last_block", "msd.write_read_back",
                   "msd.read_async", "msd.partition_count", "msd.partition_first_lba",
                   "msd.partition_last_lba", "msd.peer_has_written_blocks",

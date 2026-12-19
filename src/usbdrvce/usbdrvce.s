@@ -1520,6 +1520,7 @@ assert (configurationDescriptor.bNumInterfaces+1 == configurationDescriptor.bCon
 	call	_ParseInterfaceDescriptors.host
 	pop	bc
 	pop	ix
+	call	_ScheduleAsyncCleanup
 	call	nz, usb_SetConfiguration.parseFailed
 	call	_Alloc32Align32
 	jp	nz, _Error.NO_MEMORY
@@ -1625,6 +1626,7 @@ assert (interfaceDescriptor.bInterfaceNumber+1 == interfaceDescriptor.bAlternate
 	call	_ParseInterfaceDescriptors.dec
 	pop	bc
 	pop	ix
+	call	_ScheduleAsyncCleanup
 	call	nz, usb_SetConfiguration.parseFailed
 	call	_Alloc32Align32
 	jp	nz, _Error.NO_MEMORY
@@ -3165,11 +3167,11 @@ _CreateEndpoint.intr:
 .rept 5-2
 	add	hl, hl
 .endr
-	ld	e, 348-0x100
+	ld	e, 350-0x100	; out
 	inc	d
 	bit_mask	endpoint.transferInfo.dir, (iy + (endpoint.transferInfo - endpoint))
 	jr	z, _CreateEndpoint.schedule
-	ld	e, 350-0x100
+	ld	e, 348-0x100	; in
 _CreateEndpoint.schedule:
 	; With USB_INIT_FLSZ_0, _ScheduleEndpoint is just "scf; ret" and leaves de
 	; holding the bit time above instead of the endpoint: keep it here.
@@ -5524,6 +5526,25 @@ _HandleAsyncAdvInt.ready:
 	ld	l, c
 _HandleAsyncAdvInt.success:
 	cp	a, a
+	ret
+
+; Rings the async advance doorbell if bulk or control endpoints that a new
+; configuration or alternate setting replaced wait to be freed (B23).  Without
+; it they were freed only when the device was disabled or disconnected.
+; Input:
+;  none
+; Output:
+;  all registers preserved
+_ScheduleAsyncCleanup:
+	push	af
+	push	bc
+	push	hl
+	ld	hl, ti.mpUsbRange
+	cp	a, a
+	call	_HandleAsyncAdvInt.scheduleCleanup.hl
+	pop	hl
+	pop	bc
+	pop	af
 	ret
 
 ;-------------------------------------------------------------------------------

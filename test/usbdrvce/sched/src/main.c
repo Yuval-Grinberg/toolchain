@@ -8,7 +8,7 @@
  * usb_SetConfiguration succeeds exactly when all of them fit. Every attempt
  * starts on a freshly plugged device: replacing endpoints with another
  * configuration cannot be used to clear, because replaced bulk endpoints
- * are not freed until the device goes away (B23, checked below). No
+ * were not freed until the device went away (B23, checked below). No
  * transfers are scheduled: nothing is polled.
  *
  * Library model (usbdrvce.s): a slot holds FS_SBP_PER_FRAME = 4617

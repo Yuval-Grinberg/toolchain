@@ -16,6 +16,7 @@ library MSDDRVCE, 1
 .set import_usb_ScheduleControlTransfer, 1
 .set import_usb_ScheduleTransfer, 1
 .set import_usb_StartTimerCycles, 1
+.set import_usb_StopTimer, 1
 .include "usbdrvce-exports.inc"
 lib_dependency USBDRVCE, USBDRVCE_VERSION
 usbdrvce_exports lib_import
@@ -1384,13 +1385,20 @@ util_msd_ctl_packet:
 	pop	bc
 	pop	bc
 util_msd_ctl_packet.wait:
-	call	usb_HandleEvents	; todo: add timeout in here?
+	call	usb_HandleEvents
 	compare_hl_zero
-	jr	nz, util_msd_ctl_packet.fail
+	jr	nz, util_msd_ctl_packet.stop
 	ld	a, 0
 .equ util_msd_ctl_packet.done, .-1
 	or	a, a
 	jr	z, util_msd_ctl_packet.wait
+util_msd_ctl_packet.stop:
+	push	hl			; stop the timeout (M3): left running, it
+	ld	hl, util_msd_ctl_packet.struct	; fired 1 s later in whatever
+	push	hl			; call was running then
+	call	usb_StopTimer		; (does nothing if it already fired)
+	pop	hl
+	pop	hl
 util_msd_ctl_packet.fail:
 	pop	iy
 	ret
