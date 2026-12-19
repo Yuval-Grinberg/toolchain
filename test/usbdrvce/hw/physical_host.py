@@ -80,12 +80,15 @@ class PhysicalHost:
     def _present():
         return {(d.bus, d.address) for d in usb.core.find(find_all=True)}
 
-    def wait_for_device(self, before, timeout_s: float):
-        """Wait for a USB device that was not present in ``before``."""
+    def wait_for_device(self, before, timeout_s: float, ids=None):
+        """Wait for a USB device that was not present in ``before`` and, if
+        ``ids`` (a set of (vendor, product)) is given, has one of those IDs:
+        another device plugged into the same machine is then never taken."""
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             for d in usb.core.find(find_all=True):
-                if (d.bus, d.address) not in before:
+                if (d.bus, d.address) not in before and (
+                        ids is None or (d.idVendor, d.idProduct) in ids):
                     time.sleep(0.5)  # let the kernel finish configuring it
                     self.dev = d
                     self.log(f"device {d.idVendor:04x}:{d.idProduct:04x} "

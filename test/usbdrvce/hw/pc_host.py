@@ -29,6 +29,13 @@ from physical_host import PhysicalHost, usb  # noqa: E402
 HW_DEV = ("dev", "dev-halt", "srl-device", "os-device")
 
 
+# The IDs each program enumerates with (the test device, srldrvce's CDC),
+# so a serial adapter or other device on the same machine is never taken.
+TEST_DEVICE = (0x1234, 0xDE0C)
+DEVICE_IDS = {"dev": {TEST_DEVICE}, "dev-halt": {TEST_DEVICE}, "os-device": {TEST_DEVICE},
+              "srl-device": {(0x16C0, 0x05E1)}}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -43,11 +50,11 @@ def main() -> int:
     script = sc.factory().script  # the CEmu Host's script
     host = PhysicalHost(script)
     before = host._present()
-    print(f"{sc.name}: start the program on the calculator, plug it in at 'REQ plug' and "
-          f"attach it to WSL with usbipd. Press [enter] on the calculator only after the "
+    print(f"{sc.name}: start the program on the calculator, plug it in at 'REQ plug' (in "
+          f"WSL, attach it with usbipd). Press [enter] on the calculator only after the "
           f"'device' line below. Waiting {args.wait} s for it...")
-    if not host.wait_for_device(before, args.wait):
-        print("no new USB device: is usbipd attaching it to WSL (usbipd attach --wsl "
+    if not host.wait_for_device(before, args.wait, DEVICE_IDS[sc.name]):
+        print("no new test device: in WSL, is usbipd attaching it (usbipd attach --wsl "
               "--auto-attach --busid <id>)?")
         return 1
     host.run()
