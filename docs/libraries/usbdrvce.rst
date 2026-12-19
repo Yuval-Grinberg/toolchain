@@ -135,7 +135,7 @@ Performance
 These figures come from the library's test suite, run in CEmu at 48 MHz unless stated otherwise.
 Real hardware can differ, mostly in the time a device takes to answer.
 
-.. include:: usbdrvce-perf.inc
+.. include:: usbdrvce-perf.txt
 
 Testing
 -------
