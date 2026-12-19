@@ -10,6 +10,13 @@
  *   waits for [enter]; CEmu then strands them (it does not raise a FIFO's OUT
  *   status again while the FIFO holds data), and the first chunk's time
  *   includes the wait.
+ *   The first poll also tells the calculator the host has finished
+ *   configuring it (stream_polled): a PC sends SET_CONFIGURATION during
+ *   enumeration and often again from the app (pyusb does), and usbdrvce
+ *   handles each by rebuilding the endpoints, which cancels queued transfers
+ *   (USB_TRANSFER_CANCELLED | USB_TRANSFER_NO_DEVICE) and leaves endpoint
+ *   handles from before stale.  So stream_wait_host() waits for the first
+ *   poll before the program fetches its endpoints.
  * - CPU headroom: a fixed unit of "app work" runs between usb_HandleEvents
  *   calls; its rate during a stream against its rate with USB idle is the
  *   share of the CPU an app keeps.
@@ -28,6 +35,7 @@
 #define STREAM_READY_REQUEST 0x13
 
 static volatile uint8_t stream_ready;
+static volatile bool stream_polled;
 static bool stream_work;
 static uint32_t stream_work_units, stream_handle_cycles;
 static uint32_t stream_elapsed, stream_last;
@@ -36,10 +44,17 @@ static uint32_t stream_elapsed, stream_last;
 static bool stream_setup(const usb_control_setup_t *setup, usb_device_t host) {
     if (setup->bmRequestType == (USB_DEVICE_TO_HOST | USB_VENDOR_REQUEST) &&
         setup->bRequest == STREAM_READY_REQUEST && setup->wLength >= 1) {
+        stream_polled = true;
         usb_ScheduleDefaultControlTransfer(host, setup, (void *)&stream_ready, NULL, NULL);
         return true;
     }
     return false;
+}
+
+/* Waits for the host's first ready poll; false after ms milliseconds. */
+static bool stream_wait_host(unsigned ms) {
+    usbtest_wait(&stream_polled, ms);
+    return stream_polled;
 }
 
 static void stream_clock_start(void) {

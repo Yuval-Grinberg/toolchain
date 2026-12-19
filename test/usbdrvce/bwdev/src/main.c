@@ -16,7 +16,11 @@
  *
  * Param "sync" 1 (bw-dev-4m): before streaming, the host polls the ready
  * request (vendor IN 0xC0/0x13, stream.h) until the first transfer is
- * queued; then every chunk is timed.  Param "work" 1: a unit of app work
+ * queued; then every chunk is timed.  The calculator also waits for that
+ * first poll before fetching its endpoints: the PC's second
+ * SET_CONFIGURATION (pyusb sends one after the kernel's) rebuilds them and
+ * cancels queued transfers.  Without sync (bw-dev, bw-dev-burst) a run
+ * passes only when [enter] is pressed after it (as the steps say).  Param "work" 1: a unit of app work
  * runs between usb_HandleEvents calls, and its rate against its idle rate
  * is reported as headroom.  With sym_freeList* params the free pool blocks
  * are compared before and after the streams (bwdev.pool_intact).
@@ -28,6 +32,7 @@
  * budgeted and the scripted host sends one packet per millisecond, so CEmu
  * checks the protocol and the data, not the speed.
  */
+#include <stdio.h>
 #include <string.h>
 #include <usbdrvce.h>
 
@@ -43,8 +48,31 @@ static uint8_t reference[CHUNK];
 static volatile bool configured, finished;
 static volatile unsigned ctrl_count;
 
+/* Diagnostics: events by number, and SET_CONFIGURATION requests seen. */
+static uint8_t event_count[32], set_config_count;
+
+static void note_events(const char *when) {
+    char text[96], *p = text;
+    for (unsigned e = 0; e < 32 && p < text + sizeof(text) - 12; e++) {
+        if (event_count[e]) {
+            p += sprintf(p, " e%u:%u", e, event_count[e]);
+        }
+    }
+    *p = 0;
+    NOTE("events %s:%s setconf:%u", when, text, set_config_count);
+}
+
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
     (void)data;
+    if ((unsigned)event < 32 && event_count[event] < 255) {
+        event_count[event]++;
+    }
+    if (event == USB_DEFAULT_SETUP_EVENT) {
+        const usb_control_setup_t *setup = event_data;
+        if (!setup->bmRequestType && setup->bRequest == 9 && set_config_count < 255) {
+            set_config_count++;
+        }
+    }
     if (event == USB_HOST_CONFIGURE_EVENT) {
         configured = true;
     } else if (event == USB_DEFAULT_SETUP_EVENT) {
@@ -203,9 +231,14 @@ int main(void) {
     REQUEST("plug");
     usbtest_wait(&configured, WAIT_MS);
     CHECK("bwdev.configured", configured, "no HOST_CONFIGURE event");
+    if (configured && sync) {
+        /* the host's own SET_CONFIGURATION is done (stream.h) */
+        CHECK("bwdev.host_polled", stream_wait_host(WAIT_MS), "no ready poll");
+    }
     if (configured) {
         usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
         usb_endpoint_t out = usb_GetDeviceEndpoint(host, USB_HOST_TO_DEVICE | 2);
+        note_events("configured");
         usb_endpoint_t in = usb_GetDeviceEndpoint(host, USB_DEVICE_TO_HOST | 1);
 
         /* BW-cpu for the device role (CEmu): the library's cycles per
@@ -218,6 +251,7 @@ int main(void) {
         stream_handle_cycles = stream_work_units = 0;
         got = receive_stream(out, chunks, &cycles);
         usbtest_profile(false, "dev_out");
+        note_events("after out");
         CHECK("bwdev.out_intact", got == chunks, "%u of %u chunks", got, chunks);
         METRIC_TOL("bwdev/out_Bps",
                    stream_bytes_per_second((sync ? chunks : chunks - 1) * CHUNK, cycles), "B/s",
@@ -234,6 +268,7 @@ int main(void) {
         stream_handle_cycles = stream_work_units = 0;
         got = send_stream(in, chunks, &cycles);
         usbtest_profile(false, "dev_in");
+        note_events("after in");
         CHECK("bwdev.in_sent", got == chunks, "%u of %u chunks", got, chunks);
         METRIC_TOL("bwdev/in_Bps", stream_bytes_per_second(chunks * CHUNK, cycles), "B/s", "1.0");
         METRIC_TOL("bwdev/in_handle_events_permille",

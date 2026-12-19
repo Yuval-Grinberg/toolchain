@@ -257,6 +257,10 @@ int main(void) {
     usbtest_wait(&configured, WAIT_MS);
     CHECK("frames.configured", configured, "no HOST_CONFIGURE event");
     if (configured) {
+        /* the host's own SET_CONFIGURATION is done (stream.h) */
+        CHECK("frames.host_polled", stream_wait_host(WAIT_MS), "no ready poll");
+    }
+    if (configured) {
         usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
         usb_endpoint_t out = usb_GetDeviceEndpoint(host, USB_HOST_TO_DEVICE | 2);
         usb_endpoint_t in = usb_GetDeviceEndpoint(host, USB_DEVICE_TO_HOST | 1);

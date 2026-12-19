@@ -28,7 +28,8 @@ import scenarios  # noqa: E402
 from physical_host import PhysicalHost, usb  # noqa: E402
 
 HW_DEV = ("dev", "dev-halt", "srl-device", "os-device", "bw-dev", "bw-dev-burst",
-          "bw-dev-4m", "bw-dev-4m-work", "frames", "frames-work")
+          "bw-dev-4m", "bw-dev-4m-work", "frames", "frames-work",
+          "bw-dev-sync")
 
 
 # The IDs each program enumerates with (the test device, srldrvce's CDC),
@@ -41,6 +42,7 @@ DEVICE_IDS = {"dev": {TEST_DEVICE}, "dev-halt": {TEST_DEVICE}, "os-device": {TES
               "bw-dev-4m-work": {TEST_DEVICE},
               "frames": {TEST_DEVICE},
               "frames-work": {TEST_DEVICE},
+              "bw-dev-sync": {TEST_DEVICE},
               "srl-device": {(0x16C0, 0x05E1)}}
 
 

@@ -309,7 +309,7 @@ def _frames_script(host, frames: int):
     r["host.frames_done"] = (status == done, status)
 
 
-FRAMES_EXPECTED = ["frames.init", "frames.configured", "frames.out_intact", "frames.in_sent",
+FRAMES_EXPECTED = ["frames.init", "frames.configured", "frames.host_polled", "frames.out_intact", "frames.in_sent",
                    "frames.host_finished", "host.enumerated", "host.set_configuration",
                    "host.frames_ready_out", "host.frames_out", "host.frames_ready_in",
                    "host.frames_in", "host.frames_done"]
@@ -394,7 +394,7 @@ def _bwdev_script(host, kib: int, burst: bool = False, sync: bool = False):
 
 
 BWDEV_CONTROLS = 200
-BWDEV_4M_EXPECTED = ["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
+BWDEV_4M_EXPECTED = ["bwdev.init", "bwdev.configured", "bwdev.host_polled", "bwdev.out_intact", "bwdev.in_sent",
                      "bwdev.host_finished", "bwdev.pool_intact", "host.enumerated",
                      "host.set_configuration", "host.bwdev_ready_out", "host.bwdev_out",
                      "host.bwdev_ready_in", "host.bwdev_in", "host.bwdev_vendor_in",
@@ -1248,6 +1248,20 @@ ALL: List[Scenario] = [
         hw_params={"kib": 4096},
         hw_factory=lambda: Host(lambda host: _bwdev_script(host, 4096, burst=True, sync=True)),
         hw_steps=("As bw-dev, with `sudo python3 pc/hw/pc_host.py bw-dev-4m --out output` (4 MiB each way, about 10-30 s). Receive the log LBWDEV as output/bw-dev-4m-UTLOG.8xv."),
+        post_check=_dev_post_check,
+        expected=BWDEV_4M_EXPECTED,
+        timeout_ms=300000,
+    ),
+    Scenario(
+        # The ready handshake with bw-dev-burst's 256 KiB (on hardware it
+        # found the second-SET_CONFIGURATION race, see bwdev/src/main.c).
+        name="bw-dev-sync",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 16, burst=True, sync=True)),
+        params={"kib": 16, "sync": 1},
+        hw_params={"kib": 256},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, burst=True, sync=True)),
+        hw_steps=("As bw-dev-4m, with `sudo python3 pc/hw/pc_host.py bw-dev-sync --out output`."),
         post_check=_dev_post_check,
         expected=BWDEV_4M_EXPECTED,
         timeout_ms=300000,
