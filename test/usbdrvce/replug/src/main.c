@@ -84,6 +84,9 @@ static void busy_replug(const char *id, const char *answer_id, const char *what)
         usb_device_descriptor_t desc;
         size_t length = 0;
         usb_error_t error = usb_GetDeviceDescriptor(device, &desc, sizeof(desc), &length);
+        if (error == USB_SUCCESS) {
+            NOTE("%s: device %04x:%04x", id, desc.idVendor, desc.idProduct);
+        }
         CHECK(answer_id, error == USB_SUCCESS && length == sizeof(desc),
               "GET_DESCRIPTOR -> %d, %u bytes", error, (unsigned)length);
     } else {
@@ -105,6 +108,18 @@ int main(void) {
     usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
     REQUEST("plug");
     usbtest_wait(&enabled, 3000);
+    {
+        /* The test is about the host role: a device behind an OTG adapter
+         * whose ID pin is grounded. Plugged into a computer, or through an
+         * adapter that leaves ID open, the calculator is a device (role 30)
+         * and a host's bus resets give the same events (first hardware
+         * run). */
+        usb_role_t role = usb_GetRole();
+        NOTE("role %02X (00 = host with an A plug)", role);
+        CHECK("replug.host_role", !(role & (USB_ROLE_DEVICE | USB_ROLE_B)),
+              "role %02X: the calculator is a USB device; plug a USB device in "
+              "through an OTG adapter (ID grounded), not a computer", role);
+    }
     CHECK("replug.enabled", enabled && device, "no ENABLED event");
 
     busy_replug("replug.busy_enabled", "replug.busy_enabled_answers",

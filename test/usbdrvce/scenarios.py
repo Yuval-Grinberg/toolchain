@@ -585,11 +585,13 @@ ALL: List[Scenario] = [
         name="replug",
         program="replug",
         factory=lambda: LoopbackDevice(),
-        expected=["replug.enabled", "replug.busy_enabled", "replug.busy_enabled_answers",
+        expected=["replug.host_role", "replug.enabled", "replug.busy_enabled", "replug.busy_enabled_answers",
                   "replug.busy_disabled", "replug.busy_disabled_answers",
                   "replug.busy_adapter", "replug.busy_adapter_answers"],
         hw_steps=("Needs a USB device that enumerates (flash drive, keyboard, mouse) and a "
-                  "micro-USB OTG adapter for it. Start with nothing plugged into the "
+                  "USB OTG adapter for it (the kind that makes the calculator the host, "
+                  "with the ID pin grounded; not a computer, not a plain cable). Start with "
+                  "nothing plugged into the "
                   "calculator. At \"REQ plug\", plug the adapter with the device in. "
                   "At \"REQ replug device\", unplug only the device from the adapter and "
                   "plug it back, then press [enter]. At \"REQ replug adapter\", pull the "
