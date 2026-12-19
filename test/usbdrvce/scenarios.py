@@ -293,6 +293,18 @@ REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault
             "sync-halted": _sync_halted, "profile": _profile}
 
 
+def _ctrl_post_check(ctx):
+    model = ctx.model
+    faults = [f for f in getattr(model, "faults", []) if f.action == "error"]
+    if not faults:
+        yield ("ctrl.peer_fault_fired", "FAIL", "no control fault was requested")
+        return
+    f = faults[-1]
+    yield ("ctrl.peer_fault_fired", "PASS" if f.fired == 1 else "FAIL",
+           f"the data-stage fault saw {f.seen} matching transfers and fired {f.fired} times "
+           f"(expected once)")
+
+
 def _bulk_post_check(ctx):
     model = ctx.model
     if model is None:
@@ -503,10 +515,12 @@ ALL: List[Scenario] = [
         expected=["ctrl.no_errors_retries_1", "ctrl.one_error_retries_2",
                   "ctrl.retries_1_allows_one_retry", "ctrl.retries_is_total_attempts",
                   "ctrl.last_attempt_succeeds", "ctrl.retries_0_is_forever", "ctrl.retry_forever",
+                  "ctrl.retry_after_partial_progress", "ctrl.peer_fault_fired",
                   "ctrl.stall_is_failed", "ctrl.pipe_usable_after_stall", "ctrl.in_short_transferred",
                   "ctrl.schedule", "ctrl.nak_pending", "ctrl.unplug_no_device", "ctrl.disconnected",
                   "ctrl.replugged"],
         xfail={"ctrl.retries_1_allows_one_retry": "D8 (documented reading; code counts attempts)"},
+        post_check=_ctrl_post_check,
     ),
     Scenario(
         name="event",
@@ -549,8 +563,9 @@ ALL: List[Scenario] = [
             "bulk.echo_after_halt_clear": "B17",
             "bulk.host_halt_pending_refused": "B17",
             "bulk.pending_in_completes": "B17",
-            "bulk.retry_after_partial_progress": "B11",
-            "bulk.peer_got_each_byte_once": "B11",
+            # B11 is fixed; the echo's read-back follows host_halt, which leaves
+            # the endpoint halted until B17 is fixed (usb/fix-endpoint-halt).
+            "bulk.retry_after_partial_progress": "B17",
         },
         timeout_ms=30000,
     ),
