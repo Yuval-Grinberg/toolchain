@@ -13,7 +13,7 @@ from typing import Callable, Dict, List, Optional
 
 from cemu_usb_peer.cdc import CdcAcmDevice
 from cemu_usb_peer.device import (Device, Fault, InterruptDevice, LoopbackDevice,
-                                  VendorTestDevice, device_descriptor)
+                                  MixDevice, VendorTestDevice, device_descriptor)
 from cemu_usb_peer.host import Host
 from cemu_usb_peer.msd import MsdDevice
 from cemu_usb_peer.hub import Hub
@@ -357,6 +357,64 @@ def _fault(ctx, arg):
     ctx.received_at_fault = len(getattr(ctx.model, "received", []))
 
 
+def _bw_fill(n: int) -> bytes:
+    """bw/src/main.c's fill(): a 24-bit LCG seeded with the size."""
+    seed, out = n, bytearray(n)
+    for i in range(n):
+        seed = (seed * 75 + 74) & 0xFFFFFF
+        out[i] = (seed >> 8) & 0xFF
+    return bytes(out)
+
+
+def _mix(ctx, arg):
+    """REQ mix <k> <first frame> <last frame>: a BW-mix bulk window."""
+    ctx.mix = getattr(ctx, "mix", []) + [tuple(int(x) for x in arg.split())]
+
+
+# CEmu's budget (usb-bandwidth): 12 000 bit times a full-speed frame, a
+# transaction costs (bytes + 13) * 8; an 8-byte interrupt IN 168, a 64-byte
+# bulk packet 616.
+def _bulk_left(polls: int) -> int:
+    return (12000 - polls * 168) // 616 * 64
+
+
+def _mix_post_check(ctx):
+    """BW-mix (bw mode 3), from MixDevice's frame records in each window
+    the program reported (REQ mix); the edge frames are partial."""
+    dev = ctx.model
+    if not isinstance(dev, MixDevice):
+        return
+    windows = getattr(ctx, "mix", [])
+    if len(windows) != 4:
+        yield "bwm.windows", "FAIL", f"{len(windows)} windows reported"
+        return
+    per_frame, polls = {}, {}
+    for frame, n in dev.bulk_frames:
+        per_frame[frame] = per_frame.get(frame, 0) + n
+    for ep_polls in dev.polls.values():
+        for f in ep_polls:
+            polls[f] = polls.get(f, 0) + 1
+    for k, a, b in windows:
+        inside = [(a + 1 + i) % 2048 for i in range((b - a - 1) % 2048)]
+        over = [f for f in inside if per_frame.get(f, 0) > _bulk_left(polls.get(f, 0))]
+        yield (f"bwm.intr{k}_bulk_within_what_polls_leave", "PASS" if not over else "FAIL",
+               f"{len(over)} frames over, e.g. {over[:3]}")
+        # While a transfer is pending the controller should give bulk what
+        # the polls leave; the frames with no bulk at all are the turnaround
+        # between the OUT and the IN (the CPU's latency, reported).
+        active = [f for f in inside if per_frame.get(f, 0)]
+        moved = sum(per_frame[f] for f in active)
+        room = sum(_bulk_left(polls.get(f, 0)) for f in active)
+        yield (f"bwm.intr{k}_bulk_at_least_90pct_of_left",
+               "PASS" if room and moved * 10 >= room * 9 else "FAIL",
+               f"{moved} of {room} bytes in {len(active)} frames with bulk")
+        ctx.metrics.append(perf.Metric(ctx.scenario,
+                                       f"bwm/intr{k}_frames_without_bulk",
+                                       float(len(inside) - len(active)), "frames", 1.0))
+    yield ("bwm.peer_sink_intact", "PASS" if bytes(dev.sink) == _bw_fill(16384) else "FAIL",
+           f"{len(dev.sink)} bytes")
+
+
 def _sched(ctx, arg):
     """REQ sched <speed> <figures>: BW-sched's measurements (sched/src/main.c)."""
     ctx.sched = arg
@@ -417,7 +475,7 @@ def _sched_post_check(ctx):
 
 REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
             "sync": _sync, "param": _param, "hub": _hub_request,
-            "sync-halted": _sync_halted, "profile": _profile, "sched": _sched}
+            "sync-halted": _sync_halted, "profile": _profile, "sched": _sched, "mix": _mix}
 
 
 def _bulk_post_check(ctx):
@@ -860,6 +918,31 @@ ALL: List[Scenario] = [
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
                   "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
+        timeout_ms=120000,
+    ),
+    Scenario(
+        # Phase 3c BW-mix: bulk beside interrupt polling, two bulk streams.
+        name="bw-mix",
+        program="bw",
+        factory=lambda: MixDevice(),
+        params={"mode": 3},
+        post_check=_mix_post_check,
+        # B13: interrupt transfers never complete, then the periodic walk hangs.
+        xfail=dict({"<scenario>": "B13", "bwm.windows": "B13"},
+                   **{f"bwm.{t}": "B13" for k in (4, 8) for t in
+                      (f"data_intr{k}", f"intr{k}_bulk_keeps_idle_poll_rate")},
+                   **{f"bwm.intr{k}_{t}": "B13" for k in (0, 1, 4, 8) for t in
+                      ("bulk_within_what_polls_leave", "bulk_at_least_90pct_of_left")},
+                   **{t: "B13" for t in ("bwm.peer_sink_intact", "bwm.two_streams_complete",
+                                         "bwm.two_streams_at_least_90pct",
+                                         "bwm.stream_data_intact")}),
+        expected=["bw.init", "bw.enabled", "bw.configured"]
+                 + [f"bwm.{t}" for k in (0, 1, 4, 8) for t in
+                    (f"data_intr{k}", f"intr{k}_bulk_keeps_idle_poll_rate",
+                     f"intr{k}_bulk_within_what_polls_leave",
+                     f"intr{k}_bulk_at_least_90pct_of_left")]
+                 + ["bwm.two_streams_complete", "bwm.two_streams_at_least_90pct",
+                    "bwm.stream_data_intact", "bwm.peer_sink_intact"],
         timeout_ms=120000,
     ),
     Scenario(
