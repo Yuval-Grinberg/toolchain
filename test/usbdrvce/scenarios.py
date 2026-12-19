@@ -12,14 +12,15 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
 
 from cemu_usb_peer.cdc import CdcAcmDevice
-from cemu_usb_peer.device import (Fault, InterruptDevice, LoopbackDevice, VendorTestDevice,
-                                  device_descriptor)
+from cemu_usb_peer.device import (Device, Fault, InterruptDevice, LoopbackDevice,
+                                  VendorTestDevice, device_descriptor)
 from cemu_usb_peer.host import Host
 from cemu_usb_peer.protocol import Event, EventType
 from cemu_usb_peer.msd import MsdDevice
 from cemu_usb_peer.hub import Hub
 from cemu_usb_peer.protocol import TransferStatus
 from cemu_usb_peer.protocol import TransferType
+from cemu_usb_peer.protocol import Speed
 
 import perf
 
@@ -458,9 +459,67 @@ def _fault(ctx, arg):
     ctx.received_at_fault = len(getattr(ctx.model, "received", []))
 
 
+def _sched(ctx, arg):
+    """REQ sched <speed> <figures>: BW-sched's measurements (sched/src/main.c)."""
+    ctx.sched = arg
+
+
+# BW-sched: the library's periodic budget model (usbdrvce.s FS_SBP_PER_FRAME
+# and the cost comments in _CreateEndpoint), in full-speed stuffed bit pairs.
+SCHED_BUDGET = 4617
+
+
+def _sched_cost(low: bool, out: bool, size: int) -> int:
+    return 32 * size + (350 if out else 348) if low else 4 * size + 54
+
+
+def sched_model(low: bool) -> List[int]:
+    """What sched/src/main.c should measure: per_slot_in, per_slot_out,
+    edge_in, edge_out, at_interval2, at_interval4 (30 addresses, 15 OUT)."""
+    top = 8 if low else 64
+
+    def per_slot(out):
+        return SCHED_BUDGET // _sched_cost(low, out, top)
+
+    def edge(out):
+        left = SCHED_BUDGET - per_slot(out) * _sched_cost(low, out, top)
+        sizes = [m for m in range(top + 1) if _sched_cost(low, out, m) <= left]
+        return max(sizes) if sizes else 0
+    return [min(per_slot(False), 30), min(per_slot(True), 15), edge(False), edge(True),
+            min(2 * per_slot(False), 30), min(4 * per_slot(False), 30)]
+
+
+SCHED_FS_TESTS = [
+    'sched.unscheduled_endpoint_not_left',
+    'sched.budget_intact_after_failures',
+    'sched.replaced_endpoints_freed',
+    'sched.fs_per_slot_in_matches_model',
+    'sched.fs_per_slot_out_matches_model',
+    'sched.fs_edge_in_matches_model',
+    'sched.fs_edge_out_matches_model',
+    'sched.fs_interval2_matches_model',
+    'sched.fs_interval4_matches_model',
+]
+SCHED_B23 = "B23: replaced bulk/control endpoints are freed only when the device goes away"
+SCHED_B24 = "B24: low-speed IN charged 350 and OUT 348, the reverse of the comment and USB 2.0 5.11.3"
+
+
+def _sched_post_check(ctx):
+    got = getattr(ctx, "sched", None)
+    if got is None:
+        yield "sched.model", "FAIL", "no REQ sched"
+        return
+    speed, *figures = got.split()
+    figures = [int(f) for f in figures]
+    want = sched_model(speed == "ls")
+    names = ["per_slot_in", "per_slot_out", "edge_in", "edge_out", "interval2", "interval4"]
+    for name, g, w in zip(names, figures, want):
+        yield f"sched.{speed}_{name}_matches_model", "PASS" if g == w else "FAIL", f"{g}, model {w}"
+
+
 REQUESTS = {"plug": _plug, "unplug": _unplug, "replug": _replug, "fault": _fault,
             "sync": _sync, "param": _param, "hub": _hub_request,
-            "sync-halted": _sync_halted, "profile": _profile}
+            "sync-halted": _sync_halted, "profile": _profile, "sched": _sched}
 
 
 def _ctrl_post_check(ctx):
@@ -944,6 +1003,39 @@ ALL: List[Scenario] = [
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
                   "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
         timeout_ms=120000,
+    ),
+    Scenario(
+        # Phase 3c BW-sched: the periodic bandwidth bookkeeping, full speed.
+        name="sched-fs",
+        program="sched",
+        timeout_ms=300000,
+        factories={"full": lambda: Device()},
+        params={"low": 0},
+        post_check=_sched_post_check,
+        # B13 and B15 (master's hangs here) are fixed on this branch.
+        xfail={"sched.replaced_endpoints_freed": SCHED_B23},
+        expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
+                  "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
+                 + [f"sched.fs_{n}_matches_model" for n in
+                    ("per_slot_in", "per_slot_out", "edge_in", "edge_out", "interval2", "interval4")],
+    ),
+    Scenario(
+        # BW-sched, low speed on the root port.
+        name="sched-ls",
+        program="sched",
+        timeout_ms=300000,
+        factories={"low": lambda: Device(device_desc=device_descriptor(mps0=8), speed=Speed.LOW)},
+        params={"low": 1},
+        post_check=_sched_post_check,
+        xfail={
+            "sched.replaced_endpoints_freed": SCHED_B23,
+            "sched.ls_edge_in_matches_model": SCHED_B24,
+            "sched.ls_edge_out_matches_model": SCHED_B24,
+        },
+        expected=["sched.enabled", "sched.unscheduled_endpoint_not_left",
+                  "sched.budget_intact_after_failures", "sched.replaced_endpoints_freed"]
+                 + [f"sched.ls_{n}_matches_model" for n in
+                    ("per_slot_in", "per_slot_out", "edge_in", "edge_out", "interval2", "interval4")],
     ),
     Scenario(
         # B5/R8: the reset delays are OS busy-waits, which run from flash.
