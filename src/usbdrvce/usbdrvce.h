@@ -511,6 +511,7 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * A pointer to \c usb_callback_data_t is passed to the \c usb_event_callback_t.
  * The default is void *, but this can be changed by doing:
  * \code
+ * struct my_usb_callback_data; // declare the type first
  * #define usb_callback_data_t struct my_usb_callback_data
  * #include <usbdrvce.h>
  * \endcode
@@ -522,6 +523,7 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * A pointer to \c usb_device_data_t can be associated with devices.
  * The default is void *, but this can be changed by doing:
  * \code
+ * struct my_usb_device_data; // declare the type first
  * #define usb_device_data_t struct my_usb_device_data
  * #include <usbdrvce.h>
  * \endcode
@@ -533,6 +535,7 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * A pointer to \c usb_endpoint_data_t can be associated with endpoints.
  * The default is void *, but this can be changed by doing:
  * \code
+ * struct my_usb_endpoint_data; // declare the type first
  * #define usb_endpoint_data_t struct my_usb_endpoint_data
  * #include <usbdrvce.h>
  * \endcode
@@ -544,6 +547,7 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * A pointer to \c usb_transfer_data_t is passed to \c usb_transfer_callback_t.
  * The default is void *, but this can be changed by doing:
  * \code
+ * struct my_usb_transfer_data; // declare the type first
  * #define usb_transfer_data_t struct my_usb_transfer_data
  * #include <usbdrvce.h>
  * \endcode
@@ -559,6 +563,7 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * @param callback_data Opaque pointer passed to usb_Init().  By default is of
  * type void *, but that can be changed by doing:
  * \code
+ * struct mystruct; // declare the type first
  * #define usb_callback_data_t struct mystruct
  * #include <usbdrvce.h>
  * \endcode
@@ -578,6 +583,7 @@ typedef usb_error_t (*usb_event_callback_t)(usb_event_t event, void *event_data,
  * @param data Opaque pointer passed to usb_Schedule*Transfer().  By default is
  * of type void *, but that can be changed by doing:
  * \code
+ * struct mystruct; // declare the type first
  * #define usb_transfer_data_t struct mystruct
  * #include <usbdrvce.h>
  * \endcode
