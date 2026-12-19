@@ -270,7 +270,8 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
                 import tifile
                 path = os.path.join(workdir, f"{sc.name}-UTPARAM.8xv")
                 with open(path, "wb") as f:
-                    f.write(tifile.params_appvar(ctx.params))
+                    f.write(tifile.params_appvar(dict(scenarios.symbol_params(sc.program),
+                                                      **ctx.params)))
                 h.send(path)
                 h.run(200)
             consumed = len(h.debug_lines())

@@ -433,6 +433,22 @@ def make_8xv(name: str, data: bytes, archived: bool = False) -> bytes:
         (sum(entry) & 0xFFFF).to_bytes(2, "little")
 
 
+# "sym_<name>" parameters a program asks for: the library's absolute
+# symbols (fixed RAM addresses) from usbdrvce.o. In CEmu the runner answers
+# REQ param with them; on the calculator (and --hw-mode) they go in UTPARAM.
+PROGRAM_SYMBOLS = {"perf": ("freeList32Align32", "freeList64Align256")}
+
+
+def symbol_params(program: str) -> Dict[str, int]:
+    import libprofile
+    out = {}
+    for name in PROGRAM_SYMBOLS.get(program, ()):
+        value = libprofile.absolute_symbol(name)
+        if value is not None:
+            out[f"sym_{name}"] = value
+    return out
+
+
 def _send_link_file(ctx, run):
     """Between the os scenario's runs: unplug the peer and send UOSLINK
     over the OS link. The second run checks that it arrived."""

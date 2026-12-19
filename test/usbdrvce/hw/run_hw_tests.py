@@ -55,6 +55,13 @@ PC_FILES = ["scenarios.py", "hw/pc_host.py", "hw/physical_host.py", "harness/cem
 HW_RELEASE_ARGS = ["USBTEST_FLAGS=-DUSBTEST_HW", "OBJDIR=obj-hwrel", "BINDIR=bin-hwrel"]
 
 
+def hw_params(sc, run: int) -> Dict[str, int]:
+    """UTPARAM's contents. On the calculator nobody answers REQ param at run
+    time, so the "sym_" values are read here from this checkout's usbdrvce.o
+    (fixed RAM addresses, the same in the library that is sent)."""
+    return dict(sc.params, run=run, **scenarios.symbol_params(sc.program))
+
+
 def log_name(sc) -> str:
     """The program's log AppVar: its name with L for the U (UINIT -> LINIT)."""
     with open(os.path.join(TESTS, sc.program, "makefile")) as f:
@@ -102,12 +109,12 @@ def prepare(args) -> None:
         os.makedirs(folder, exist_ok=True)
         shutil.copy(os.path.join(pdir, "bin-hwrel", bins[0]), folder)
         with open(os.path.join(folder, "UTPARAM.8xv"), "wb") as f:
-            f.write(tifile.params_appvar(dict(sc.params, run=0)))
+            f.write(tifile.params_appvar(hw_params(sc, 0)))
         for run in range(1, sc.runs):
             rdir = os.path.join(folder, f"run{run}")
             os.makedirs(rdir, exist_ok=True)
             with open(os.path.join(rdir, "UTPARAM.8xv"), "wb") as f:
-                f.write(tifile.params_appvar(dict(sc.params, run=run)))
+                f.write(tifile.params_appvar(hw_params(sc, run)))
         if sc.between_runs is scenarios._send_link_file:
             with open(os.path.join(folder, "UOSLINK.8xv"), "wb") as f:
                 f.write(make_8xv("UOSLINK", OS_LINK_TEXT))
