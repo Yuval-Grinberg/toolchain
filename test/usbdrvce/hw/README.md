@@ -92,7 +92,7 @@ and pyusb, nothing from the toolchain.
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`);
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`, `bw-dev`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
    - `0451:E008`: TI's own ID.
    The first time each ID appears, run `usbipd bind --busid <busid>`. Then

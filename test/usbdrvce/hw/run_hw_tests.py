@@ -20,8 +20,8 @@ the AppVar UTPARAM (see common/usbtest.h).
            -O0 debug builds, so code-bound metrics differ.
 
 H-core (no USB peer): init, timer, timing, hwcheck, example-timer.
-H-dev (a PC as the USB host, Linux or WSL): dev, dev-halt, srl-device and
-os-device, with hw/pc_host.py on the PC (the bundle's pc/ folder); os-idle and
+H-dev (a PC as the USB host, Linux or WSL): dev, dev-halt, srl-device,
+os-device and bw-dev, with hw/pc_host.py on the PC (the bundle's pc/ folder); os-idle and
 stale need only TI Connect CE. A scenario that runs twice (os-*) has a run1/
 folder, and one UTLOG per run: <scenario>-run<N>-UTLOG.8xv.
 """
@@ -59,7 +59,7 @@ def hw_params(sc, run: int) -> Dict[str, int]:
     """UTPARAM's contents. On the calculator nobody answers REQ param at run
     time, so the "sym_" values are read here from this checkout's usbdrvce.o
     (fixed RAM addresses, the same in the library that is sent)."""
-    return dict(sc.params, run=run, **scenarios.symbol_params(sc.program))
+    return dict(sc.params, **sc.hw_params, run=run, **scenarios.symbol_params(sc.program))
 
 
 def log_name(sc) -> str:
@@ -123,7 +123,7 @@ def prepare(args) -> None:
                      + (" (needs a USB peer)" if sc.needs_peer else ""))
         if sc.hw_steps:
             steps.append(f"  {sc.hw_steps}")
-    if any(sc.name in ("dev", "dev-halt", "srl-device", "os-device")
+    if any(sc.name in ("dev", "dev-halt", "srl-device", "os-device", "bw-dev")
            for sc in _scenarios(args.select or H_CORE)):
         for rel in PC_FILES:
             src, dst = os.path.join(TESTS, rel), os.path.join(out, "pc", rel)
@@ -134,7 +134,7 @@ def prepare(args) -> None:
             else:
                 shutil.copy(src, dst)
         shutil.move(os.path.join(out, "pc", "hw", "README.md"), os.path.join(out, "pc", "README.md"))
-        steps.insert(5, "Device-role scenarios (dev, dev-halt, srl-device, os-device) need the PC "
+        steps.insert(5, "Device-role scenarios (dev, dev-halt, srl-device, os-device, bw-dev) need the PC "
                         "side in `pc/`: set it up once as `pc/README.md` says (section H-dev: "
                         "usbipd-win and pyusb in WSL). Save every file in one folder, `output/`.\n")
     with open(os.path.join(out, "CHECKLIST.md"), "w") as f:

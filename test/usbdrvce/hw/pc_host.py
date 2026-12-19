@@ -9,7 +9,7 @@ its "REQ plug" prompt. This waits for the first USB device that appears,
 runs the scenario's host script (the same one as in CEmu) against it, and
 writes <scenario>-host.json next to the UTLOG for `run_hw_tests.py report`.
 
-Scenarios: dev, dev-halt, srl-device, os-device (dev-dma injects DMA faults
+Scenarios: dev, dev-halt, srl-device, os-device, bw-dev (dev-dma injects DMA faults
 that only CEmu can produce).
 """
 from __future__ import annotations
@@ -26,13 +26,14 @@ sys.path[:0] = [HERE, TESTS, os.path.join(TESTS, "harness")]
 import scenarios  # noqa: E402
 from physical_host import PhysicalHost, usb  # noqa: E402
 
-HW_DEV = ("dev", "dev-halt", "srl-device", "os-device")
+HW_DEV = ("dev", "dev-halt", "srl-device", "os-device", "bw-dev")
 
 
 # The IDs each program enumerates with (the test device, srldrvce's CDC),
 # so a serial adapter or other device on the same machine is never taken.
 TEST_DEVICE = (0x1234, 0xDE0C)
 DEVICE_IDS = {"dev": {TEST_DEVICE}, "dev-halt": {TEST_DEVICE}, "os-device": {TEST_DEVICE},
+              "bw-dev": {TEST_DEVICE},
               "srl-device": {(0x16C0, 0x05E1)}}
 
 
@@ -47,7 +48,7 @@ def main() -> int:
         print("pyusb is missing: sudo apt install python3-usb")
         return 2
     (sc,) = [s for s in scenarios.ALL if s.name == args.scenario]
-    script = sc.factory().script  # the CEmu Host's script
+    script = (sc.hw_factory or sc.factory)().script  # the CEmu Host's script
     host = PhysicalHost(script)
     before = host._present()
     print(f"{sc.name}: start the program on the calculator, plug it in at 'REQ plug' (in "
