@@ -100,6 +100,11 @@ class FakeCalculator:
             return len(data_or_length or b"")
         if bm == 0x40 and req == 3:  # dev: "halt your OUT endpoint" stands for the program
             return 0
+        if bm == 0xC0 and req == 0x11:  # bw-dev: 64 bytes of the reference chunk
+            import scenarios
+            return scenarios._bwdev_reference()[:data_or_length]
+        if bm == 0x40 and req == 0x12:  # bw-dev: done
+            return 0
         if bm == 0x21 and req == 0x20:
             self.coding = bytes(data_or_length)
             return len(self.coding)
@@ -139,7 +144,8 @@ def run(name, calc, before_run=None):
     importlib.reload(physical_host)
     import scenarios
     (sc,) = [s for s in scenarios.ALL if s.name == name]
-    host = physical_host.PhysicalHost(sc.factory().script, min_timeout_ms=0, log=lambda *a: None)
+    host = physical_host.PhysicalHost((sc.hw_factory or sc.factory)().script, min_timeout_ms=0,
+                                      log=lambda *a: None)
     before = host._present()
     present.append(calc)
     assert host.wait_for_device(before, 1), "device not found"
@@ -192,6 +198,16 @@ def main() -> int:
 
     expect("os-device", run("os-device", FakeCalculator()),
            {"host.enumerated": True, "host.set_configuration": True})
+    # bw-dev: the fake echoes what it receives, which is what the calculator
+    # sends back; the hardware script (256 KiB) runs, not CEmu's.
+    bw_calc = FakeCalculator()
+    bw = run("bw-dev", bw_calc)
+    expect("bw-dev", bw, {"host.enumerated": True, "host.set_configuration": True,
+                          "host.bwdev_out": True, "host.bwdev_in": True,
+                          "host.bwdev_vendor_in": True, "host.bwdev_done": True})
+    if "64 of 64 chunks" not in str(bw.results.get("host.bwdev_in")):
+        failures += 1
+        print(f"FAIL bw-dev: not the 256 KiB script: {bw.results.get('host.bwdev_in')}")
     print("summary:", "FAIL" if failures else "OK")
     return 1 if failures else 0
 
