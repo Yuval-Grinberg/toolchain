@@ -75,15 +75,48 @@ static usb_error_t pending_handler(usb_endpoint_t endpoint, usb_transfer_status_
     return USB_SUCCESS;
 }
 
+/* A bulk transfer that gives up after BULK_TIMEOUT_MS.  usb_BulkTransfer
+ * with retries 0 waits forever (D8), and in device role a receive waits
+ * until the host sends: on hardware a host that never answered left the
+ * calculator stuck until a reset.  A transfer that times out stays
+ * scheduled; usb_Cleanup cancels it. */
+#define BULK_TIMEOUT_MS 10000
+static volatile bool bulk_done;
+static volatile usb_transfer_status_t bulk_status;
+static volatile size_t bulk_length;
+
+static usb_error_t bulk_handler(usb_endpoint_t endpoint, usb_transfer_status_t status,
+                                size_t transferred, usb_transfer_data_t *data) {
+    (void)endpoint; (void)data;
+    bulk_status = status;
+    bulk_length = transferred;
+    bulk_done = true;
+    return USB_SUCCESS;
+}
+
+static usb_error_t bulk(usb_endpoint_t endpoint, void *buffer, size_t length, size_t *transferred) {
+    usb_error_t error;
+    bulk_done = false;
+    error = usb_ScheduleBulkTransfer(endpoint, buffer, length, bulk_handler, NULL);
+    if (error == USB_SUCCESS) {
+        error = usbtest_wait(&bulk_done, BULK_TIMEOUT_MS);
+    }
+    if (error == USB_SUCCESS && bulk_status != USB_TRANSFER_COMPLETED) {
+        error = USB_ERROR_FAILED;
+    }
+    *transferred = bulk_done ? bulk_length : 0;
+    return error;
+}
+
 static bool echo(usb_endpoint_t out, usb_endpoint_t in, unsigned index) {
     static uint8_t buffer[64];
     size_t received = 0, sent = 0;
-    usb_error_t error = usb_BulkTransfer(out, buffer, sizeof(buffer), 0, &received);
+    usb_error_t error = bulk(out, buffer, sizeof(buffer), &received);
     if (error != USB_SUCCESS) {
         NOTE("echo %u: receive -> %d", index, error);
         return false;
     }
-    error = usb_BulkTransfer(in, buffer, received, 0, &sent);
+    error = bulk(in, buffer, received, &sent);
     if (error != USB_SUCCESS || sent != received) {
         NOTE("echo %u: send %u of %u -> %d", index, (unsigned)sent, (unsigned)received, error);
         return false;
@@ -120,7 +153,7 @@ static void halt_and_clear(usb_endpoint_t out, usb_endpoint_t in) {
     if (!pending_done) {
         size_t sent = 0;
         usbtest_wait(&pending_done, 2000);
-        error = pending_done ? usb_BulkTransfer(in, pending_buffer, pending_length, 0, &sent)
+        error = pending_done ? bulk(in, pending_buffer, pending_length, &sent)
                              : USB_ERROR_TIMEOUT;
         CHECK("dev.bulk_after_clear_halt", error == USB_SUCCESS && sent == pending_length,
               "stale receive: -> %d, %u bytes", error, (unsigned)sent);
@@ -177,7 +210,10 @@ int main(void) {
           "%02X %02X %02X %02X", vendor_out[0], vendor_out[1], vendor_out[2], vendor_out[3]);
 
     for (i = ok = 0; i < ECHOES; i++) {
-        ok += echo(out, in, i);
+        if (!echo(out, in, i)) {
+            break; /* a silent host: do not wait out every echo */
+        }
+        ok++;
     }
     CHECK("dev.bulk_echo", ok == ECHOES, "%u of %u echoes", ok, ECHOES);
 

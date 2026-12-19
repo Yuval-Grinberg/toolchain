@@ -77,8 +77,25 @@ class PhysicalHost:
 
     # -- finding the calculator ---------------------------------------------------
     @staticmethod
-    def _present():
-        return {(d.bus, d.address) for d in usb.core.find(find_all=True)}
+    def _find_all():
+        """Every USB device, seen through a new libusb context.
+
+        libusb lists devices once per context and then follows kernel
+        hotplug events, which never reach a container (a Proxmox LXC with
+        /dev/bus/usb bound in): a long-lived context never sees the
+        calculator appear.  pyusb frees the old context once nothing refers
+        to it."""
+        try:
+            import usb.backend.libusb1 as libusb1
+        except ImportError:  # the offline test's fake usb
+            return list(usb.core.find(find_all=True))
+        libusb1.get_backend()  # loads the library once
+        libusb1._lib_object = None
+        return list(usb.core.find(find_all=True, backend=libusb1.get_backend()))
+
+    @classmethod
+    def _present(cls):
+        return {(d.bus, d.address) for d in cls._find_all()}
 
     def wait_for_device(self, before, timeout_s: float, ids=None):
         """Wait for a USB device that was not present in ``before`` and, if
@@ -86,7 +103,7 @@ class PhysicalHost:
         another device plugged into the same machine is then never taken."""
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
-            for d in usb.core.find(find_all=True):
+            for d in self._find_all():
                 if (d.bus, d.address) not in before and (
                         ids is None or (d.idVendor, d.idProduct) in ids):
                     time.sleep(0.5)  # let the kernel finish configuring it
