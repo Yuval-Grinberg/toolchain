@@ -382,14 +382,25 @@ class LoopbackDevice(Device):
         super().__init__(configs=[cfg], **kw)
         self.pending = bytearray()
         self.nak_when_empty = nak_when_empty
-        self.received: List[bytes] = []
+        self.received: List[bytes] = []  # one entry per OUT event (a frame's share of a transfer)
+        # [frame number, bulk bytes moved in it (both directions)], in time order;
+        # frame numbers wrap every 2048 ms, so only consecutive events are merged
+        self.bulk_frames: List[List[int]] = []
         self.interrupt_polls = 0
         self.endpoints[(2, 0)] = self._bulk_out
         self.endpoints[(1, 1)] = self._bulk_in
         self.endpoints[(3, 1)] = self._intr_in
 
+    def _count_frame(self, ev: Event, nbytes: int) -> None:
+        frame = ev.frindex >> 3
+        if self.bulk_frames and self.bulk_frames[-1][0] == frame:
+            self.bulk_frames[-1][1] += nbytes
+        else:
+            self.bulk_frames.append([frame, nbytes])
+
     def _bulk_out(self, ev: Event):
         data = ev.buffer[:ev.length] if ev.buffer else b""
+        self._count_frame(ev, len(data))
         self.received.append(bytes(data))
         self.pending += data
         return TransferStatus.COMPLETED, None
@@ -399,6 +410,7 @@ class LoopbackDevice(Device):
             return "nak", None
         data = bytes(self.pending[:ev.length])
         del self.pending[:len(data)]
+        self._count_frame(ev, len(data))
         return TransferStatus.COMPLETED, data
 
     def _intr_in(self, ev: Event):
