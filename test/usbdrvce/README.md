@@ -74,6 +74,11 @@ unit, a tolerance and a direction (`lower` or `higher` is better).
 * **`--update-baseline`:** records the current values. Check the diff before
   committing it.
 
+The performance tables of `docs/libraries/usbdrvce.rst` come from the
+baseline. After changing it, run `./perf_doc.py` to regenerate
+`docs/libraries/usbdrvce-perf.inc`; `./perf_doc.py --check` fails while that
+file is out of date.
+
 The `timing` scenario checks the harness itself. To see a regression
 caught:
 

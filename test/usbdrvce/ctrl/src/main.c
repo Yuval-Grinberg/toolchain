@@ -134,10 +134,11 @@ int main(void) {
         CHECK("ctrl.no_errors_retries_1", error == USB_SUCCESS, "-> %d", error);
         error = flaky(2, 1, 2);
         CHECK("ctrl.one_error_retries_2", error == USB_SUCCESS, "-> %d", error);
-        /* Documented reading: retries=1 allows one retry after one failure. */
+        /* Header (D8, documented 2026-12-19): retries counts attempts, so
+         * retries=1 is a single attempt and one error times out. */
         error = flaky(3, 1, 1);
         NOTE("one error with retries=1 -> %d", error);
-        CHECK("ctrl.retries_1_allows_one_retry", error == USB_SUCCESS, "-> %d", error);
+        CHECK("ctrl.retries_1_is_one_attempt", error == USB_ERROR_TIMEOUT, "-> %d", error);
         /* Actual contract: retries = total attempts; exhaustion reports TIMEOUT. */
         error = flaky(4, 3, 3);
         CHECK("ctrl.retries_is_total_attempts", error == USB_ERROR_TIMEOUT,

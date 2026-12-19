@@ -7,8 +7,8 @@ sys/basicusb.h
 
     #include <sys/basicusb.h>
 
-Proper support for USB devices is in development.
-This header does not provide that.
+This header gives access to a few OS and boot code USB routines.
+It is not a USB driver: to talk to USB devices, or to act as one, use the :ref:`usbdrvce <usbdrvce_h>` library.
 
 .. contents:: :local:
    :depth: 3

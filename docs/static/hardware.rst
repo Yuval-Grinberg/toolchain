@@ -247,7 +247,9 @@ Library                        Use Case
 :ref:`srldrvce <srldrvce_h>`   Serial device/host driver
 =============================  ====================================
 
-The :ref:`sys/basicusb.h header <basicusb_h>` also allows you to check if the battery is currently being charged, and that's about it.
+The :ref:`sys/basicusb.h header <basicusb_h>` gives access to a few OS and boot code routines: whether the calculator is bus or self powered, and resetting the controller or its timers.
+It is not a USB driver.
+To check whether the battery is charging, use ``boot_BatteryCharging()`` from the :ref:`sys/power.h header <power_h>`.
 
 Protected Hardware
 ^^^^^^^^^^^^^^^^^^

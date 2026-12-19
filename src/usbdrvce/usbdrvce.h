@@ -29,7 +29,11 @@ typedef enum usb_init_flags {
   USB_USE_C_HEAP        = 1 <<  0, /**< Use part of the default C heap.
                                         @warning Do not use this unless you
                                         changed your program's bss/heap to end
-                                        at 0xD10000! */
+                                        at 0xD10000! The driver then uses
+                                        0xD10000-0xD13EFF: set
+                                        BSSHEAP_HIGH = 0xD10000 in the
+                                        program's makefile (the default,
+                                        0xD13FD8, overlaps that area). */
   USB_USE_OS_HEAP       = 1 <<  1, /**< Use the application heap area. */
 #define USB_INIT_FLSZ(x) (((x) & 3) <<  2)
   USB_INIT_FLSZ_1024 = USB_INIT_FLSZ(0), /**< Init Frame List Size to 1024. */
@@ -38,7 +42,11 @@ typedef enum usb_init_flags {
   USB_INIT_FLSZ_0    = USB_INIT_FLSZ(3), /**< Disable Frame List.
                                               @warning This also disables
                                               support for periodic transfers
-                                              and hubs! */
+                                              and hubs! usb_SetConfiguration()
+                                              of a configuration with an
+                                              interrupt endpoint (every hub
+                                              has one) then fails with
+                                              USB_ERROR_INVALID_PARAM. */
 #define USB_INIT_ASST(x) (((x) & 3) <<  8)
   USB_INIT_ASST_0 = USB_INIT_ASST(0), /**< Init Async Sched Sleep Timer to 0. */
   USB_INIT_ASST_1 = USB_INIT_ASST(1), /**< Init Async Sched Sleep Timer to 1. */
@@ -85,14 +93,21 @@ typedef enum usb_event {
   /// This event triggers when a host sends a control setup packet.  Return
   /// USB_IGNORE if you scheduled a response manually.  Return USB_SUCCESS
   /// to have standard requests handled automatically (You can modify the setup
-  /// first, but that probably isn't useful).
+  /// first, but that probably isn't useful).  The automatic handling answers
+  /// GET_DESCRIPTOR (device, configuration and string), SET_ADDRESS,
+  /// GET_CONFIGURATION, SET_CONFIGURATION, GET_STATUS and CLEAR_FEATURE(HALT),
+  /// and STALLs everything else, including GET_INTERFACE, SET_INTERFACE,
+  /// SET_DESCRIPTOR, SYNC_FRAME and class or vendor requests.  A device with
+  /// alternate settings must answer GET_INTERFACE and SET_INTERFACE itself.
   /// \p event_data The usb_control_setup_t * that was sent by the host.
   USB_DEFAULT_SETUP_EVENT,
   /// This event triggers when the calculator is configured by a host.
   /// \p event_data The const usb_configuration_descriptor_t * that was selected
   /// by the host.
   USB_HOST_CONFIGURE_EVENT,
-  // Temp debug events:
+  // Raw interrupt events.  They are dispatched for every interrupt of their
+  // kind, in every build.  A callback that does not use them must still
+  // return USB_SUCCESS for them.
   USB_DEVICE_INTERRUPT,
   USB_DEVICE_CONTROL_INTERRUPT,
   USB_DEVICE_DEVICE_INTERRUPT,
@@ -534,12 +549,14 @@ enum { USB_RETRY_FOREVER = 0xFFFFFFu };
  * @param callback_data Opaque pointer passed to usb_Init().  By default is of
  * type void *, but that can be changed by doing:
  * \code
- * #define usb_device_callback_data_t struct mystruct
+ * #define usb_callback_data_t struct mystruct
  * #include <usbdrvce.h>
  * \endcode
- * @return Return USB_SUCCESS to initialize the device, USB_IGNORE to ignore it
- * without erroring, or any other value to abort and return from
- * usb_ProcessEvents() with that value.
+ * @return Return USB_SUCCESS to go on.  Any other value stops event handling
+ * at once: usb_HandleEvents() (or usb_WaitForEvents(), or the blocking
+ * function that was waiting) returns that value.  This includes USB_IGNORE,
+ * except for USB_DEFAULT_SETUP_EVENT, where it means that the callback
+ * answered the request itself.
  */
 typedef usb_error_t (*usb_event_callback_t)(usb_event_t event, void *event_data,
                                             usb_callback_data_t *callback_data);
@@ -551,15 +568,19 @@ typedef usb_error_t (*usb_event_callback_t)(usb_event_t event, void *event_data,
  * @param data Opaque pointer passed to usb_Schedule*Transfer().  By default is
  * of type void *, but that can be changed by doing:
  * \code
- * #define usb_transfer_callback_data_t struct mystruct
+ * #define usb_transfer_data_t struct mystruct
  * #include <usbdrvce.h>
  * \endcode
  * @param transferred The number of bytes transferred.
  * Only valid if \p status was USB_TRANSFER_COMPLETED.
  * @return Return USB_SUCCESS to free the transfer.  Return USB_IGNORE to
- * restart it, which is only possible if USB_TRANSFER_FAILED is set.
- * Return any other value to abort and return from usb_ProcessEvents() with that
- * value.
+ * restart it, which is only possible if USB_TRANSFER_FAILED is set without
+ * USB_TRANSFER_STALLED or USB_TRANSFER_CANCELLED (for example after
+ * USB_TRANSFER_ERROR).  A restarted bulk or interrupt transfer goes
+ * on from where the device stopped accepting data; a control transfer starts
+ * again from its setup packet.  Return any other value to abort and return
+ * from usb_HandleEvents() (or usb_WaitForEvents(), or the blocking function
+ * that was waiting) with that value.
  */
 typedef usb_error_t (*usb_transfer_callback_t)(usb_endpoint_t endpoint,
                                                usb_transfer_status_t status,
@@ -602,6 +623,10 @@ struct usb_timer {
  * @return USB_SUCCESS if initialization succeeded.
  * @note This must be called before any other function, and can be called again
  * to cancel all transfers and disable all devices.
+ * @note \p handler may be NULL.  usb_Init() calls it with
+ * USB_ROLE_CHANGED_EVENT before returning.  With a cable plugged in, expect
+ * USB_DEVICE_IDLE_INTERRUPT and USB_DEVICE_WAKEUP_INTERRUPT from the first
+ * call to usb_HandleEvents().
  */
 usb_error_t usb_Init(usb_event_callback_t handler, usb_callback_data_t *data,
                      const usb_standard_descriptors_t *device_descriptors,
@@ -629,6 +654,11 @@ usb_error_t usb_PollTransfers(void);
 /**
  * Calls any device, transfer or timer callbacks that have triggered.
  * @return An error returned by a callback or USB_SUCCESS.
+ * @warning Unlike most functions, this one, usb_WaitForEvents() and
+ * usb_PollTransfers() do not check the driver's state, so they never return
+ * USB_ERROR_SYSTEM, even after usb_Cleanup() or while timer 3 interrupts are
+ * enabled.  After usb_Cleanup() their return value is meaningless (on hardware
+ * it can be any value), so do not call them then.
  */
 usb_error_t usb_HandleEvents(void);
 
@@ -753,8 +783,11 @@ usb_device_t usb_FindDevice(usb_device_t root, usb_device_t from,
                             usb_find_device_flags_t flags);
 
 /**
- * Performs an asynchronous usb reset on a device. This triggers a device
- * enabled event when the reset is complete.
+ * Performs a usb reset on a device. This triggers a device enabled event when
+ * the reset is complete.
+ * @note On the root port this blocks for about 265 ms; the enabled event comes
+ * from a later usb_HandleEvents().  Behind a hub it returns at once.  Acting as
+ * usb device, it returns USB_ERROR_NOT_SUPPORTED.
  * @param device The device to reset.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -763,6 +796,8 @@ usb_error_t usb_ResetDevice(usb_device_t device);
 /**
  * Forces a device to become disabled. This triggers a device disabled event
  * when it finishes.
+ * @note Only the device on the root port can be disabled.  For a device behind
+ * a hub this returns USB_ERROR_NOT_SUPPORTED.
  * @param device The device to disable.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -952,8 +987,10 @@ usb_error_t usb_SetInterface(usb_device_t device,
 /**
  * Sets halt condition on \p endpoint.  This is only supported by bulk and
  * interrupt endpoints.  If acting as usb host, this may only be called if there
- * are no pending transfers.  This also has the sife effect of asynchronously
- * cancelling all pending transfers to \p endpoint.
+ * are no pending transfers, and returns USB_ERROR_NOT_SUPPORTED otherwise.  If
+ * acting as usb device, this also has the side effect of asynchronously
+ * cancelling all pending transfers to \p endpoint (their callbacks get
+ * USB_TRANSFER_CANCELLED | USB_TRANSFER_STALLED).
  * @param endpoint The endpoint to set the halt condition of.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -962,7 +999,8 @@ usb_error_t usb_SetEndpointHalt(usb_endpoint_t endpoint);
 /**
  * Clears halt condition on \p endpoint.  This is only supported by bulk and
  * interrupt endpoints.  If acting as usb host, this may only be called if there
- * are no pending transfers.  If any non-control transfer stalls, this is called
+ * are no pending transfers, and returns USB_ERROR_NOT_SUPPORTED otherwise.  If
+ * any non-control transfer stalls, this is called
  * automatically, so you only need to call this if you need to clear an endpoint
  * halt for a reason other than a stalled transfer. This function blocks until
  * the halt condition is cleared.
@@ -1061,7 +1099,7 @@ usb_role_t usb_GetRole(void);
  * clock.
  * @warning The bottom 3 bits are usually 0, but this is not guaranteed because
  * random mmio writes could affect those bits.
- * @note If the hardware supported full speed usb, the lower 3 bits would be the
+ * @note If the hardware supported high speed usb, the lower 3 bits would be the
  * microframe number.
  * @return usb_frame_number << 3
  */
@@ -1079,8 +1117,11 @@ unsigned usb_GetFrameNumber(void);
  * as usb host and using a control pipe, also used as the setup packet to send.
  * @param buffer Data to transfer that must reside in RAM and have room for at
  * least \p setup->wLength bytes.
- * @param retries How many times to retry the transfer before timing out.
- * If retries is USB_RETRY_FOREVER, the transfer never times out.
+ * @param retries How many times to try the transfer in all before giving up with
+ * USB_ERROR_TIMEOUT: 1 means no retry.  0 and USB_RETRY_FOREVER both retry
+ * until the transfer succeeds.  Only transaction errors are retried; a STALL
+ * or a cancellation returns USB_ERROR_FAILED at once, a disconnect
+ * USB_ERROR_NO_DEVICE and an overflow USB_ERROR_OVERFLOW.
  * @param transferred NULL or returns the number of bytes actually received.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -1099,8 +1140,11 @@ usb_ControlTransfer(usb_endpoint_t endpoint, const usb_control_setup_t *setup,
  * as usb host, also used as the setup packet to send.
  * @param buffer Data to transfer that must reside in RAM and be at least
  * setup->wLength bytes.
- * @param retries How many times to retry the transfer before timing out.
- * If retries is USB_RETRY_FOREVER, the transfer never times out.
+ * @param retries How many times to try the transfer in all before giving up with
+ * USB_ERROR_TIMEOUT: 1 means no retry.  0 and USB_RETRY_FOREVER both retry
+ * until the transfer succeeds.  Only transaction errors are retried; a STALL
+ * or a cancellation returns USB_ERROR_FAILED at once, a disconnect
+ * USB_ERROR_NO_DEVICE and an overflow USB_ERROR_OVERFLOW.
  * @param transferred NULL or returns the number of bytes actually received.
  * @return USB_SUCCESS if the transfer succeeded or an error.
  */
@@ -1126,8 +1170,11 @@ usb_DefaultControlTransfer(/*usb_device_t */device,                      \
  * @param length Number of bytes to transfer.  The \p buffer must be at least
  * this large.  However, this is ignored for control transfers when acting as
  * usb host where the \c wLength of the setup packet is used instead.
- * @param retries How many times to retry the transfer before timing out.
- * If retries is USB_RETRY_FOREVER, the transfer never times out.
+ * @param retries How many times to try the transfer in all before giving up with
+ * USB_ERROR_TIMEOUT: 1 means no retry.  0 and USB_RETRY_FOREVER both retry
+ * until the transfer succeeds.  Only transaction errors are retried; a STALL
+ * or a cancellation returns USB_ERROR_FAILED at once, a disconnect
+ * USB_ERROR_NO_DEVICE and an overflow USB_ERROR_OVERFLOW.
  * @param transferred NULL or returns the number of bytes actually received.
  * NULL means don't return anything.
  * @return USB_SUCCESS if the transfer succeeded or an error.
