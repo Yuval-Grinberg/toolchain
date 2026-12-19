@@ -172,6 +172,10 @@ class Device(Peer):
         self.setup_count = 0
         self.data_done = False
         self.out_data: Optional[bytes] = None
+        # A data stage longer than one qTD arrives as several transfers:
+        # bytes moved so far, and the IN response being delivered.
+        self.data_moved = 0
+        self.in_data: Optional[bytes] = None
         self.requests: List[Tuple[int, int, int, int, int]] = []
         self.addresses_assigned: List[int] = []
         self.resets = 0
@@ -233,6 +237,7 @@ class Device(Peer):
             self.setup = bytes(ev.buffer[:8]) if ev.buffer else bytes(8)
             self.setup_count += 1
             self.data_done = False
+            self.data_moved, self.in_data, self.out_data = 0, None, None
             self._respond(ev, reply, TransferStatus.COMPLETED, None)
             return
         if ev.endpoint == 0:
@@ -266,13 +271,23 @@ class Device(Peer):
         is_data_stage = length > 0 and ev.direction == int(data_in) and not self.data_done
         out_data = ev.buffer[:ev.length] if (not ev.direction and ev.buffer) else None
         if is_data_stage:
-            self.data_done = True
             if not data_in:
                 # OUT data stage: let the request see the data, apply at status
-                self.out_data = out_data
+                self.out_data = (self.out_data or b"") + (out_data or b"")
+                self.data_moved += ev.length
+                self.data_done = self.data_moved >= length
                 return TransferStatus.COMPLETED, None
-            status, data = self.request(bm, req, value, index, length, None, stage="data")
-            return status, data
+            if self.in_data is None:
+                status, data = self.request(bm, req, value, index, length, None, stage="data")
+                if status != TransferStatus.COMPLETED or data is None:
+                    self.data_done = True
+                    return status, data
+                self.in_data = bytes(data[:length])
+            chunk = self.in_data[self.data_moved:self.data_moved + ev.length]
+            self.data_moved += len(chunk)
+            # a short packet or the last byte ends the data stage
+            self.data_done = len(chunk) < ev.length or self.data_moved >= len(self.in_data)
+            return TransferStatus.COMPLETED, chunk
         # status stage (or a request without data)
         self.requests.append((bm, req, value, index, length))
         if data_in and length > 0:
@@ -418,6 +433,7 @@ class VendorTestDevice(LoopbackDevice):
             if bm & 0x60 == 0x40 and req == 0x04:
                 self.setup = bytes(ev.buffer[:8])
                 self.data_done = False
+                self.data_moved, self.in_data, self.out_data = 0, None, None
                 self._respond(ev, reply, TransferStatus.COMPLETED, None)
                 self.nak_forever = True
                 return

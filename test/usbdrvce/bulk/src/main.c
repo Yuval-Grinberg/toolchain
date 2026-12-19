@@ -192,6 +192,7 @@ int main(void) {
 
     /* One transaction error in the second qTD of a two-qTD OUT, with retries. */
     REQUEST("fault error ep=2 dir=0 after=1 count=1");
+    usbtest_sync("fault-registered"); /* the runner reads REQ lines between slices */
     echo("bulk.retry_after_partial_progress", BIG, 0x0FC0, 3);
 
     usb_Cleanup();

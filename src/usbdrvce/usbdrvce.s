@@ -3767,18 +3767,62 @@ _RetireTransfers.failed:
 .equ _RetireTransfers.ret_z, RET_Z
 	ld	a, _RetireTransfers.ret_z
 	call	_RetireFirstTransfer
-	jr	nz, _FlushEndpoint.check
+	jp	nz, _FlushEndpoint.check
 	bit_mask	endpoint.flags.freed, (ix + (endpoint.flags - endpoint))
 _RetireTransfers.dangling:
-	jr	nz, _FlushEndpoint.dangling
+	jp	nz, _FlushEndpoint.dangling
 	; _RetireFirstTransfer moved endpoint.first past the failed transfer and
 	; returned it in iy: requeue it from there instead of from the dummy.
 	ld	(ix + (endpoint.first - endpoint)), iy
+	bit_mask	BULK_TRANSFER & INTERRUPT_TRANSFER, (ix + (endpoint.transferInfo - endpoint))
+	jr	z, _RetireTransfers.control
+	; Bulk and interrupt (B11): the device has accepted everything before
+	; the failed transaction. The qTDs before the halted one are complete,
+	; and the halted one holds the progress the controller wrote back
+	; (bytes left, current page and offset). Resume at the halted qTD; the
+	; data toggle stays in the queue head (DTC = 0).
+_RetireTransfers.skip:
+	bit_mask	transfer.status.halted, (iy + transfer.status)
+	jr	nz, _RetireTransfers.resume
+	ld	iy, (iy + transfer.next)
+	jr	_RetireTransfers.skip
+_RetireTransfers.resume:
+	ld	(ix + (endpoint.overlay.next - endpoint)), iy
+	ld	(ix + (endpoint.overlay.altNext - endpoint)), iy
+	ld	a, (iy + transfer.type)
+	or	a, transfer.type.cerr
+	ld	(iy + transfer.type), a
+	ld	(iy + transfer.status), transfer.status.active
+	jr	_RetireTransfers.restarted
+_RetireTransfers.control:
+	; Control restarts from SETUP. The controller wrote back each qTD's
+	; current page and offset, so move its buffer pointer back by the bytes
+	; it already moved, then reset its length.
 	ld	(ix + (endpoint.overlay.next - endpoint)), iy
 	ld	(ix + (endpoint.overlay.altNext - endpoint)), iy
 _RetireTransfers.restart:
-	ld	de, (iy + transfer.length)
-	ld	(iy + transfer.remaining+0), e
+	ld	bc, 0
+	ld	c, (iy + transfer.remaining+0)
+	ld	a, (iy + transfer.remaining+1)
+	and	a, ~ (transfer.remaining.dt >> 8)
+	ld	b, a
+	ld	hl, (iy + transfer.buffers)
+	add	hl, bc			; + bytes left
+	ld	c, (iy + transfer.length+0)
+	ld	a, (iy + transfer.length+1)
+	ld	d, a			; length, with the data toggle in bit 15
+	and	a, ~ (transfer.remaining.dt >> 8)
+	ld	b, a
+	or	a, a
+	sbc	hl, bc			; - length
+	ld	a, (iy + transfer.type)
+	and	a, transfer.type.cpage
+	ld	bc, 0
+	ld	b, a
+	add	hl, bc			; + current page * 4096
+	ld	(iy + transfer.buffers), hl
+	ld	a, (iy + transfer.length+0)
+	ld	(iy + transfer.remaining+0), a
 	ld	(iy + transfer.remaining+1), d
 	ld	a, (iy + transfer.type)
 	and	a, ~ transfer.type.cpage
@@ -3788,7 +3832,9 @@ _RetireTransfers.restart:
 	ld	(iy + transfer.status), transfer.status.active
 	ld	iy, (iy + transfer.next)
 	jr	z, _RetireTransfers.restart
-	ld	(ix + (endpoint.overlay.status - endpoint)), h	;0
+_RetireTransfers.restarted:
+	xor	a, a
+	ld	(ix + (endpoint.overlay.status - endpoint)), a
 	scf
 	ret
 
