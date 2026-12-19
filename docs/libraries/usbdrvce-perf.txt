@@ -3,7 +3,7 @@
 ==========================================================  =======  ==========
 Call                                                        Cycles   At 48 MHz
 ==========================================================  =======  ==========
-usb_Init()                                                  190,868  3,976.4 µs
+usb_Init()                                                  191,151  3,982.3 µs
 usb_Cleanup()                                               101,011  2,104.4 µs
 usb_HandleEvents() with nothing to do                       178      3.7 µs
 usb_PollTransfers() with nothing to do                      280      5.8 µs
@@ -43,3 +43,19 @@ usb_SetConfiguration() (two bulk endpoints)  2        2        192
 a pending 64-byte bulk transfer              1        0        32
 a pending 21 KiB bulk transfer               2        0        64
 ===========================================  =======  =======  =====
+
+Throughput with the calculator as host (KB = 1000 bytes; IN is device to calculator). The bus allows at most 1216 KB/s; each transfer that is not queued behind another costs a frame:
+
+===========================================================  ==========  ==========
+Transfers                                                    IN          OUT
+===========================================================  ==========  ==========
+bulk, one 32 KiB blocking transfer                           1,204 KB/s  1,208 KB/s
+bulk, 64-byte transfers, one queued at a time                64 KB/s     64 KB/s
+bulk, 64-byte transfers, four queued                         257 KB/s    254 KB/s
+bulk, 512-byte transfers, one queued at a time               521 KB/s    515 KB/s
+bulk, 512-byte transfers, two queued                         1,060 KB/s  1,012 KB/s
+bulk, 20 KiB, with 8 interrupt endpoints polled every frame  1,029 KB/s  958 KB/s
+msddrvce, 1 block a call (read, write)                       194 KB/s    189 KB/s
+msddrvce, 8 blocks a call (read, write)                      743 KB/s    683 KB/s
+srldrvce, 16 KiB echoed (both ways)                          54 KB/s     -
+===========================================================  ==========  ==========

@@ -138,6 +138,22 @@ Real hardware can differ, mostly in the time a device takes to answer.
 
 .. include:: usbdrvce-perf.txt
 
+Throughput with the calculator as a device, measured on a TI-84 Plus CE (OS 5.8.1) plugged into a PC's full-speed port, with this library (December 2026).
+The PC sends (OUT) and reads (IN) bulk data in 4 KiB transfers on the calculator's side:
+
+============================================================================  ========  ========
+What                                                                          OUT       IN
+============================================================================  ========  ========
+256 KiB each way, the PC queueing the whole stream                            261 KB/s  310 KB/s
+4 MiB each way                                                                260 KB/s  304 KB/s
+4 MiB each way, the program working between :code:`usb_HandleEvents()` calls  164 KB/s  180 KB/s
+320x240 frames, 8 bits a pixel (76,800 bytes each)                            4.2 fps   4.5 fps
+============================================================================  ========  ========
+
+In the device role the library moves one 64-byte packet per FIFO interrupt, from :code:`usb_HandleEvents()`, so the calculator sets the rate, not the PC: about a quarter of the bus.
+A program that does its own work between calls (about 0.16 ms each time) still does 41 to 50 % of the work it does when idle, and the stream runs at 60 to 65 % of the rate without it (third row).
+While streaming, call :code:`usb_HandleEvents()` at least every few hundred microseconds: in CEmu, 2.6 ms of work between calls broke a stream.
+
 Testing
 -------
 
