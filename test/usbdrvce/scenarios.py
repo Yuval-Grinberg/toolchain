@@ -189,6 +189,72 @@ def _dev_script(host, halt=False):
     r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
 
 
+BWDEV_CHUNK = 4096
+
+
+def _bwdev_reference() -> bytes:
+    """bwdev/src/main.c's make_reference()."""
+    return bytes((i * 7 + (i >> 8) * 13 + 1) & 0xFF for i in range(BWDEV_CHUNK))
+
+
+def _bwdev_rate(nbytes: int, ms: int) -> str:
+    return f"{nbytes * 1000 // ms} B/s" if ms > 0 else "too fast to time"
+
+
+def _bwdev_script(host, kib: int):
+    """Host side of BW-dev (bwdev/src/main.c): kib KiB OUT then IN in 4 KiB
+    chunks, then 64-byte vendor INs, then the done request. Rates are timed
+    from the first chunk's completion (before it the calculator may still be
+    waiting for [enter]), so they cover all but the first chunk. In CEmu the
+    host sends one packet per millisecond: the rates mean nothing there."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    ref = _bwdev_reference()
+    chunks = kib // 4
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None, host.results.get("enumerate"))
+    status = yield from host.set_configuration(1)
+    r["host.set_configuration"] = (status == done, status)
+
+    sent, first = 0, None
+    for n in range(chunks):
+        status = yield from host.bulk_out(2, bytes([n & 0xFF, n >> 8]) + ref[2:], timeout_ms=5000)
+        if status != done:
+            break
+        sent += 1
+        first = host.ms if first is None else first
+    ms = host.ms - first if first is not None else 0
+    r["host.bwdev_out"] = (sent == chunks, f"{sent} of {chunks} chunks, "
+                           f"{_bwdev_rate((sent - 1) * BWDEV_CHUNK, ms)}")
+    host.flags["bwdev_out_ms"] = ms
+
+    good, first = 0, None
+    for n in range(chunks):
+        status, data = yield from host.bulk_in(1, BWDEV_CHUNK, timeout_ms=5000)
+        if status != done or len(data) != BWDEV_CHUNK:
+            break
+        first = host.ms if first is None else first
+        good += data == bytes([n & 0xFF, n >> 8]) + ref[2:]
+    ms = host.ms - first if first is not None else 0
+    r["host.bwdev_in"] = (good == chunks, f"{good} of {chunks} chunks intact, "
+                          f"{_bwdev_rate((chunks - 1) * BWDEV_CHUNK, ms)}")
+    host.flags["bwdev_in_ms"] = ms
+
+    good, t0 = 0, host.ms
+    for _ in range(BWDEV_CONTROLS):
+        status, data = yield from host.control(0xC0, 0x11, 0, 0, 64)
+        good += status == done and data == ref[:64]
+    ms = host.ms - t0
+    rate = f"{BWDEV_CONTROLS * 1000 // ms} per second" if ms > 0 else "too fast to time"
+    r["host.bwdev_vendor_in"] = (good == BWDEV_CONTROLS,
+                                 f"{good} of {BWDEV_CONTROLS} intact, {rate}")
+    status, _ = yield from host.control(0x40, 0x12, 0, 0, 0)
+    r["host.bwdev_done"] = (status == done, status)
+
+
+BWDEV_CONTROLS = 200
+
+
 def _dev_halt_script(host):
     r = host.results
     done = TransferStatus.COMPLETED
@@ -836,6 +902,21 @@ ALL: List[Scenario] = [
                   "bwc.queued_depth4_not_slower", "bwc.queued_depth13_not_slower",
                   "bwc.data_1024", "bwc.data_4096"],
         timeout_ms=60000,
+    ),
+    Scenario(
+        # Phase 3c BW-dev: the calculator as the device. In CEmu the device
+        # role is not bus-limited and the host sends a packet a millisecond:
+        # this checks the protocol and the data; the speed is the hardware's
+        # (pc_host.py bw-dev, which streams 256 KiB).
+        name="bw-dev",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 16)),
+        params={"kib": 16},
+        post_check=_dev_post_check,
+        expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
+                  "bwdev.host_finished", "host.enumerated", "host.set_configuration",
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done"],
+        timeout_ms=120000,
     ),
     Scenario(
         # B5/R8: the reset delays are OS busy-waits, which run from flash.
