@@ -40,6 +40,18 @@ def symbols(obj: str = OBJECT) -> List[Tuple[int, str]]:
     return syms
 
 
+def absolute_symbol(name: str, obj: str = OBJECT) -> Optional[int]:
+    """The value of an absolute symbol of the object (a RAM address the
+    library fixes with .struct, such as freeList32Align32), or None."""
+    out = subprocess.run([_tool("z80-none-elf-nm"), obj], check=True,
+                         capture_output=True, text=True).stdout
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[1] in "aA" and parts[2] == name:
+            return int(parts[0], 16)
+    return None
+
+
 def text_bytes(obj: str = OBJECT) -> bytes:
     tmp = obj + ".text.bin"
     subprocess.run([_tool("z80-none-elf-objcopy"), "-O", "binary", "--only-section=.text",

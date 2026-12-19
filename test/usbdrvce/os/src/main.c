@@ -5,7 +5,8 @@
  *   run 0: use the library, then usb_Cleanup and exit. Param "mode":
  *          0 = usb_Init and usb_Cleanup with nothing attached,
  *          1 = host role with a device enumerated and a bulk echo done,
- *          2 = device role, enumerated and configured by a scripted host.
+ *          2 = device role, enumerated and configured by a scripted host,
+ *          3 = nothing: no usb_Init (P-os control for the link timing).
  *   between runs, the runner unplugs the peer and sends the AppVar UOSLINK
  *          over the OS link (dusb), which only arrives if the OS can still
  *          talk USB.
@@ -92,7 +93,9 @@ int main(void) {
     NOTE("start");
     run = usbtest_param("run", 0);
     mode = usbtest_param("mode", 0);
-    if (run == 0) {
+    if (run == 0 && mode == 3) {
+        NOTE("library not used");
+    } else if (run == 0) {
         error = usb_Init(handler, NULL, mode == 2 ? &standard : NULL, USB_DEFAULT_INIT_FLAGS);
         CHECK("os.init", error == USB_SUCCESS, "usb_Init -> %d", error);
         if (mode == 1) {

@@ -1,6 +1,6 @@
 /*
  * Phase 3b: timing and cost of the library on master (plan rows P-init,
- * P-enum, P-ctrl, P-bulk, P-events, P-mem). Peer: LoopbackDevice that NAKs
+ * P-enum, P-ctrl, P-bulk, P-events, P-mem stack and heap). Peer: LoopbackDevice that NAKs
  * an empty bulk IN. Every value is a METRIC line. The scenario's post check
  * adds the bus-side timings (reset pulse, recovery, SET_ADDRESS recovery).
  *
@@ -67,6 +67,96 @@ static unsigned stack_used(const uint8_t *top) {
         p++;
     }
     return (unsigned)(top - p);
+}
+
+/* P-mem heap: the library allocates from two pools of fixed blocks, each a
+ * free list whose end is marked by bit 0 (usb_Init.initFreeList): 32-byte
+ * blocks (devices, endpoints' transfer descriptors, ...) and 64-byte blocks
+ * aligned to 256 (endpoints). The runner passes the lists' RAM addresses
+ * from usbdrvce.o ("sym_" params); 0 means unknown and skips the metrics. */
+static unsigned free_list32, free_list64;
+
+static unsigned pool_free(unsigned list) {
+    unsigned n = 0;
+    const uint8_t *p = *(const uint8_t **)list;
+    while (!((unsigned)p & 1) && n < 4096) {
+        p = *(const uint8_t *const *)p;
+        n++;
+    }
+    return n;
+}
+
+/* Blocks taken since the snapshot "before" (32-byte, then 64-byte). */
+struct pools { unsigned b32, b64; };
+
+static struct pools pools_now(void) {
+    struct pools p = { pool_free(free_list32), pool_free(free_list64) };
+    return p;
+}
+
+/* Snapshots, kept out of main's frame so the stack metrics stay comparable. */
+static struct pools heap_idle, heap_enumerated;
+
+static void __attribute__((noinline)) heap_snapshot(struct pools *p) {
+    *p = pools_now();
+}
+
+static void heap_metric(const char *what, struct pools before, struct pools after) {
+    char id[48];
+    unsigned b32 = before.b32 - after.b32, b64 = before.b64 - after.b64;
+    sprintf(id, "mem/heap_%s_blocks32", what);
+    METRIC(id, b32, "blocks");
+    sprintf(id, "mem/heap_%s_blocks64", what);
+    METRIC(id, b64, "blocks");
+    sprintf(id, "mem/heap_%s_bytes", what);
+    METRIC(id, b32 * 32 + b64 * 64, "bytes");
+}
+
+/* Pending transfers: a bulk IN the peer NAKs (nothing to echo) holds its
+ * descriptors until an OUT gives it data. */
+static void heap_transfers(void) {
+    static const size_t sizes[] = { 64, 0x5400 };
+    usb_endpoint_t out = usb_GetDeviceEndpoint(device, 0x02);
+    usb_endpoint_t in = usb_GetDeviceEndpoint(device, 0x81);
+    size_t done;
+    for (unsigned k = 0; k < sizeof(sizes) / sizeof(sizes[0]); k++) {
+        size_t n = sizes[k];
+        char what[24];
+        struct pools before = pools_now();
+        async_done = false;
+        usb_ScheduleBulkTransfer(in, buffer, n, async_callback, NULL);
+        sprintf(what, "pending_in_%u", (unsigned)n);
+        heap_metric(what, before, pools_now());
+        usb_BulkTransfer(out, buffer, n, 3, &done);
+        usbtest_wait(&async_done, 1000);
+        CHECK(k == 0 ? "perf.heap_in_64_done" : "perf.heap_in_21504_done", async_done,
+              "pending IN never completed");
+        /* Completed and retired: everything is back. */
+        heap_metric(k == 0 ? "after_in_64" : "after_in_21504", before, pools_now());
+    }
+}
+
+static void __attribute__((noinline)) heap_start(void) {
+    free_list32 = usbtest_param("sym_freeList32Align32", 0);
+    free_list64 = usbtest_param("sym_freeList64Align256", 0);
+    if (free_list32) {
+        heap_snapshot(&heap_idle);
+        METRIC("mem/heap_free_blocks32", heap_idle.b32, "blocks");
+        METRIC("mem/heap_free_blocks64", heap_idle.b64, "blocks");
+    }
+}
+
+static void __attribute__((noinline)) heap_device(void) {
+    if (free_list32) {
+        heap_snapshot(&heap_enumerated);
+        heap_metric("device", heap_idle, heap_enumerated);  /* the device and its endpoint 0 */
+    }
+}
+
+static void __attribute__((noinline)) heap_configured(void) {
+    if (free_list32) {
+        heap_metric("set_configuration", heap_enumerated, pools_now());  /* bulk 0x02, 0x81 */
+    }
 }
 
 static uint32_t ms_x100(uint32_t cycles) {
@@ -194,6 +284,7 @@ int main(void) {
     stack_paint();
     usb_Init(handler, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
     METRIC("mem/stack_usb_init", stack_used(&top), "bytes");
+    heap_start();
 
     /* P-events: idle costs */
     {
@@ -232,6 +323,7 @@ int main(void) {
     METRIC_TOL("enum/plug_to_connected_ms_x100", ms_x100(t_connected - t_plug), "ms/100", "1.0");
     METRIC_TOL("enum/connected_to_enabled_ms_x100", ms_x100(t_enabled - t_connected), "ms/100",
                "0.05");
+    heap_device();
     if (enum_only) {
         usb_Cleanup();
         boot_Set48MHzMode();
@@ -247,6 +339,7 @@ int main(void) {
         TIME_END(t, "enum/set_configuration");
     }
     CHECK("perf.configured", error == USB_SUCCESS, "-> %d", error);
+    heap_configured();
 
     control_costs();
     usbtest_profile(true, "bulk");
@@ -254,6 +347,9 @@ int main(void) {
     bulk_costs();
     METRIC("mem/stack_bulk", stack_used(&top), "bytes");
     usbtest_profile(false, "bulk");
+    if (free_list32) {
+        heap_transfers();
+    }
 
     {
         TIME_BEGIN(t);
