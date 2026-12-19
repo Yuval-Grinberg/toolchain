@@ -172,6 +172,11 @@ def _dev_script(host, halt=False):
     status, data = yield from host.control(0xC0, 0x7F, 0, 0, 4)
     r["host.unknown_vendor_request_stalls"] = (status == TransferStatus.STALLED,
                                                f"{status} {data!r}")
+    # The same for a request without a data stage: on the calculator (OS
+    # 5.8.1) SET_INTERFACE and SET_CONTROL_LINE_STATE, which the library
+    # STALLs in CEmu, completed; neither has a data stage.
+    status, _ = yield from host.control(0x40, 0x7E, 0, 0, 0)
+    r["host.unknown_vendor_nodata_stalls"] = (status == TransferStatus.STALLED, status)
     echoes = []
     for size in (1, 40, 64):
         payload = bytes((size + i) & 0xFF for i in range(size))
@@ -832,7 +837,7 @@ ALL: List[Scenario] = [
                   "host.enumerated", "host.string_descriptor", "host.set_configuration",
                   "host.get_configuration", "host.get_status", "host.get_interface",
                   "host.set_interface_alt0", "host.vendor_in", "host.vendor_out",
-                  "host.unknown_vendor_request_stalls", "host.bulk_echo",
+                  "host.unknown_vendor_request_stalls", "host.unknown_vendor_nodata_stalls", "host.bulk_echo",
                   "host.no_unexpected_dma"],
         post_check=_dev_post_check,
         params={"halt": 0},
