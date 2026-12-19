@@ -796,6 +796,48 @@ ALL: List[Scenario] = [
         timeout_ms=60000,
     ),
     Scenario(
+        # Phase 3c BW-bulk: host-role bulk throughput against the full-speed
+        # ceiling (needs the bus-limited CEmu, usb-bandwidth).
+        name="bw-bulk",
+        program="bw",
+        factory=lambda: LoopbackDevice(nak_when_empty=True),
+        expected=["bw.init", "bw.enabled", "bw.configured", "bw.data_64", "bw.data_1216",
+                  "bw.data_1217", "bw.data_4096", "bw.data_4097_odd", "bw.data_4096_cross",
+                  "bw.data_20480", "bw.data_20481_odd", "bw.data_32768",
+                  "bw.out_20480_at_least_90pct", "bw.in_20480_at_least_90pct",
+                  "bw.out_20481_odd_at_least_90pct", "bw.in_20481_odd_at_least_90pct",
+                  "bw.out_32768_at_least_90pct", "bw.in_32768_at_least_90pct"],
+        timeout_ms=60000,
+    ),
+    Scenario(
+        # Phase 3c BW-queue: queued small transfers against blocking ones.
+        name="bw-queue",
+        program="bw",
+        factory=lambda: LoopbackDevice(nak_when_empty=True),
+        params={"mode": 1},
+        expected=["bw.init", "bw.enabled", "bw.configured", "bwq.data_64_depth0",
+                  "bwq.data_64_depth1", "bwq.data_64_depth2", "bwq.data_64_depth4",
+                  "bwq.queued_64_depth2_not_slower", "bwq.queued_64_depth4_not_slower",
+                  "bwq.data_512_depth0", "bwq.data_512_depth1", "bwq.data_512_depth2",
+                  "bwq.data_512_depth4", "bwq.queued_512_depth2_not_slower",
+                  "bwq.queued_512_depth4_not_slower"],
+        timeout_ms=120000,
+    ),
+    Scenario(
+        # Phase 3c BW-ctrl: control transfers against USB 2.0 Table 5-2.
+        name="bw-ctrl",
+        program="bw",
+        factory=lambda: VendorTestDevice(nak_when_empty=True),
+        params={"mode": 2},
+        expected=["bw.init", "bw.enabled", "bw.configured", "bwc.data_64_depth0",
+                  "bwc.data_64_depth1", "bwc.data_64_depth4", "bwc.data_64_depth13",
+                  "bwc.depth0_at_most_13_per_frame", "bwc.depth1_at_most_13_per_frame",
+                  "bwc.depth4_at_most_13_per_frame", "bwc.depth13_at_most_13_per_frame",
+                  "bwc.queued_depth4_not_slower", "bwc.queued_depth13_not_slower",
+                  "bwc.data_1024", "bwc.data_4096"],
+        timeout_ms=60000,
+    ),
+    Scenario(
         # B5/R8: the reset delays are OS busy-waits, which run from flash.
         name="perf-6mhz",
         program="perf",
