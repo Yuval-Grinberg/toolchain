@@ -589,7 +589,7 @@ ALL: List[Scenario] = [
                   "enum.replug_140_times", "enum.set_address_stall_not_enabled",
                   "enum.address_released_after_failed_set_address"],
         xfail={
-            "enum.reset_is_async": "D10",
+            "enum.reset_is_async": "D10: documented only, F14 not in this effort (decision 2026-12-19)",
         },
     ),
     Scenario(
@@ -809,7 +809,7 @@ ALL: List[Scenario] = [
         post_check=_msd_post_check,
         xfail={
             # Documented only in this effort (decision 2026-12-18).
-            "msd.info_block_count": "M2",
+            "msd.info_block_count": "M2: documented only, not in this effort (decision 2026-12-19)",
             "msd.partition_last_lba": "M1",
         },
         timeout_ms=30000,
@@ -829,8 +829,8 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         params={"halt": 0},
         xfail={
-            "host.get_interface": "D23",
-            "host.set_interface_alt0": "D23",
+            "host.get_interface": "D23: documented only, F13 not in this effort (decision 2026-12-19)",
+            "host.set_interface_alt0": "D23: documented only, F13 not in this effort (decision 2026-12-19)",
         },
         timeout_ms=30000,
     ),
