@@ -105,8 +105,10 @@ typedef enum usb_event {
   /// \p event_data The const usb_configuration_descriptor_t * that was selected
   /// by the host.
   USB_HOST_CONFIGURE_EVENT,
-  // Raw interrupt events.  They are dispatched for every interrupt of their
-  // kind, in every build.  A callback that does not use them must still
+  // Raw interrupt events.  They are dispatched for every enabled interrupt of
+  // their kind, in every build.  USB_DEVICE_IDLE_INTERRUPT and
+  // USB_B_SESSION_END_INTERRUPT are never dispatched: usb_Init() leaves those
+  // interrupts disabled.  A callback that does not use them must still
   // return USB_SUCCESS for them.
   USB_DEVICE_INTERRUPT,
   USB_DEVICE_CONTROL_INTERRUPT,
@@ -625,7 +627,7 @@ struct usb_timer {
  * to cancel all transfers and disable all devices.
  * @note \p handler may be NULL.  usb_Init() calls it with
  * USB_ROLE_CHANGED_EVENT before returning.  With a cable plugged in, expect
- * USB_DEVICE_IDLE_INTERRUPT and USB_DEVICE_WAKEUP_INTERRUPT from the first
+ * USB_DEVICE_WAKEUP_INTERRUPT from the first
  * call to usb_HandleEvents().
  */
 usb_error_t usb_Init(usb_event_callback_t handler, usb_callback_data_t *data,
