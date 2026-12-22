@@ -3714,6 +3714,24 @@ _ExecuteDma:
 	ld	l, (hl)
 	and	a, 7
 	ld	h, a
+	; In the two-block layout (_SetFifoMode) an IN DMA moves up to two max
+	; packets: the controller splits it into packets (the calculator sends a
+	; 128-byte DMA as two 64-byte packets, USB_ANALYSIS 10.9), so one DMA's
+	; fixed cost covers two.  Control (CX FIFO) and OUT DMAs stay at one
+	; packet: an OUT FIFO's byte count covers one block only.  With IN,
+	; remaining is left nonzero only by a DMA of the whole cap, so the
+	; short-packet test below (cap - length) still sees a full one.
+	ld	a, (fifoNext)
+	or	a, a
+	jr	z, _ExecuteDma.onePacket
+	bit	0, (iy + transfer.type)	; pid 1: IN
+	jr	z, _ExecuteDma.onePacket
+	ld	a, (ti.mpUsbDmaFifo)
+	bit	ti.bUsbDmaCxFifo, a
+	jr	nz, _ExecuteDma.onePacket
+	add	hl, hl
+	or	a, a		; cf = 0: bits 16-23 of hl (not cleared) carry out
+_ExecuteDma.onePacket:
 	push	hl
 	sbc.s	hl, de
 	jr	c, _ExecuteDma.mpsLess
