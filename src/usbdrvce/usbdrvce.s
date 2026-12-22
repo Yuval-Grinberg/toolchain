@@ -359,6 +359,8 @@ cxSetupResult:           .space 1  ; what the last setup wrote to the CX FIFO re
 resetList:               .space 3
 periodicLinked:          .space 3  ; endpoints linked into the periodic list, of any type
 fifoOutAck:              .space 1  ; OUT status bit _ExecuteDma clears before its DMA (B25, B26)
+fifoMoved:               .space 1  ; DMAs started in this _HandleDevFifoInt pass
+fifoPassStart:           .space 3  ; Timer 2 bits 8-23 when _HandleDevFifoInt began
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -3643,6 +3645,8 @@ _ExecuteDma.flush:
 	jr	z, _ExecuteDma.noOutAck
 	ld	(ti.mpUsbFifoRxIsr), a
 _ExecuteDma.noOutAck:
+	ld	hl, fifoMoved	; _HandleDevFifoInt: this pass moved data
+	inc	(hl)
 	pop	af
 	ld	hl, ti.mpUsbDmaAddr
 	ld	(hl), bc
@@ -4908,7 +4912,21 @@ _HandleDevCxInt:
 	ld	a, USB_DEVICE_CONTROL_INTERRUPT
 	jp	_DispatchEvent
 
+; Handles FIFO status in passes: while a pass started a DMA, the next
+; packet is usually ready by the time the pass ends, so it is handled in the
+; same usb_HandleEvents call instead of the next (one call per packet left
+; the calculator at a quarter of the bus).  Between passes it polls the
+; status up to fifoPassPolls times; it stops when a pass moves nothing, or
+; once fifoPassCycles CPU cycles have passed since the first pass, so one
+; call stays short for the program's own work.
+.equ fifoPassPolls, 64
+.equ fifoPassCycles, 48000	; 1 ms at 48 MHz
 _HandleDevFifoInt:
+	ld	de, (ti.mpTmr2Counter+1)	; bits 8-23 (256 cycles each)
+	ld	(fifoPassStart), de
+_HandleDevFifoInt.pass:
+	xor	a, a
+	ld	(fifoMoved), a
 	ld	l, ti.usbFifoTxImr-0x100
 	ld	a, (hl)
 	cpl
@@ -4940,8 +4958,40 @@ _HandleDevFifoInt:
 	pop	bc
 	ret	nz
 .endr
-	ld	l, ti.usbGisr-0x100
+	ld	a, (fifoMoved)
+	or	a, a
+	jr	z, _HandleDevFifoInt.done	; nothing moved: idle, or not ready
+	ld	hl, (ti.mpTmr2Counter+1)
+	ld	de, (fifoPassStart)
+	or	a, a
+	sbc.s	hl, de
+	ld	de, fifoPassCycles >> 8
+	or	a, a
+	sbc.s	hl, de
+	jr	nc, _HandleDevFifoInt.done	; this call's time is up
+	ld	bc, fifoPassPolls
+	ld	hl, ti.mpUsbFifoTxImr
+_HandleDevFifoInt.poll:
+	ld	l, ti.usbFifoTxImr-0x100	; status & enabled, as the passes read it
+	ld	a, (hl)
+	cpl
+	ld	l, ti.usbFifoTxIsr-0x100
+	and	a, (hl)
+	jp	nz, _HandleDevFifoInt.pass
+	ld	l, ti.usbFifoRxImr-0x100
+	ld	a, (hl)
+	cpl
+	ld	l, ti.usbFifoRxIsr-0x100
+	and	a, (hl)
+	jp	nz, _HandleDevFifoInt.pass
+	dec	bc
+	ld	a, c
+	or	a, b
+	jr	nz, _HandleDevFifoInt.poll
+_HandleDevFifoInt.done:
+	ld	hl, ti.mpUsbGisr
 	ld	(hl), ti.bmUsbDevIntFifo
+	cp	a, a
 	ret
 
 _HandleDevDevInt:
