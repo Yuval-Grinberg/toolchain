@@ -680,9 +680,11 @@ usb_error_t usb_PollTransfers(void);
  * The library is polled: in the device role, bulk and interrupt data move
  * only inside this call (and usb_WaitForEvents()).  One call moves every
  * packet that is ready, and keeps moving packets while the host sends or
- * reads more, for up to about 48000 CPU cycles (1 ms at 48 MHz) of FIFO
- * handling; then it returns.  While streaming, call it again soon: any time
- * spent between calls stops the stream for that long.
+ * reads more; it stops starting new work about 48000 CPU cycles (1 ms at
+ * 48 MHz) after it began.  OUT packets that arrive back to back are moved
+ * in chains of up to 9 with interrupts disabled (about 0.5 ms at the bus
+ * rate), so one call can run up to about 1.5 ms.  While streaming, call it
+ * again soon: any time spent between calls stops the stream for that long.
  * @return An error returned by a callback or USB_SUCCESS.
  * @warning Unlike most functions, this one, usb_WaitForEvents() and
  * usb_PollTransfers() do not check the driver's state, so they never return

@@ -362,6 +362,12 @@ fifoOutAck:              .space 1  ; OUT status bit _ExecuteDma clears before it
 fifoMoved:               .space 1  ; DMAs started in this _HandleDevFifoInt pass
 fifoPassStart:           .space 3  ; Timer 2 bits 8-23 when _HandleDevFifoInt began
 fifoNext:                .space 1  ; two-block mode: the next endpoint's FIFO + 1; 0: one block, by number
+outChainBit:             .space 1  ; _ExecuteDma.outChain: the FIFO's OUT status bit, 0: none
+outChainCsr:             .space 1  ;  low byte of the FIFO's CSR address
+outChainStall:           .space 1  ;  low byte of the endpoint's OUT register + 1
+outChainCtrl:            .space 1  ;  DMA control value (without start)
+outChainCount:           .space 1  ;  packets left in this chain
+outChainLen:             .space 3  ;  DMA length (bits 16-23 0)
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -3626,6 +3632,114 @@ _ParseInterfaceDescriptors.endpointFailed:
 	ret
 
 ;-------------------------------------------------------------------------------
+; After an OUT DMA of one full packet on an endpoint FIFO: while the transfer
+; wants another full packet and the FIFO's OUT status shows one (waiting up to
+; outChainPolls polls for it), start its DMA at once, without the endpoint
+; lookup, the transfer checks and the FIFO status walk of a new
+; _HandleDevFifoInt pass; up to outChainMax packets after the first.  An OUT
+; FIFO's byte count covers one block, so one DMA cannot take two packets as
+; IN does; chaining removes most of the per-packet cost instead (the
+; calculator then takes a packet every 53 us, the bus rate: USB_ANALYSIS
+; 10.10).  Interrupts stay disabled throughout, as for one DMA: up to about
+; 0.5 ms for a whole chain at the bus rate.  A short packet, a ZLP or a stall
+; is left, with its status, to the normal path.
+; Input:
+;  de = remaining after the DMA just done
+;  iy = transfer
+;  (sp+3) = max packet - that DMA's length (0: a full packet)
+; Output:
+;  cf = a chained DMA failed: a = its error status
+;  de = remaining
+;  hl = ti.mpUsbDevIsr, as _WaitDma leaves it (the caller's tail sets only l)
+;  bc = ?
+.equ outChainMax, 8
+.equ outChainPolls, 128
+_ExecuteDma.outChain:
+	ld	a, (outChainBit)
+	or	a, a
+	ret	z		; not an endpoint FIFO OUT DMA (cf = 0)
+	ld	hl, 3
+	add	hl, sp
+	ld	a, (hl)
+	inc	hl
+	or	a, (hl)
+	jp	nz, _ExecuteDma.outChainDone	; a short packet ends the transfer
+	ld	a, outChainMax
+	ld	(outChainCount), a
+_ExecuteDma.outChainLoop:
+	bit_mask	transfer.status.active, (iy + transfer.status)
+	jp	z, _ExecuteDma.outChainDone
+	ld	bc, (outChainLen)	; bits 16-23 are 0
+	ex	de, hl		; hl = remaining
+	push	hl
+	or	a, a
+	sbc.s	hl, bc
+	pop	hl
+	ex	de, hl
+	jr	c, _ExecuteDma.outChainDone	; the transfer wants less than a packet
+	; Wait for the FIFO's OUT status: a whole packet in it.
+	ld	a, (outChainBit)
+	ld	c, a
+	ld	b, outChainPolls
+	ld	hl, ti.mpUsbFifoRxIsr
+_ExecuteDma.outChainPoll:
+	ld	a, (hl)
+	and	a, c
+	jr	nz, _ExecuteDma.outChainReady
+	djnz	_ExecuteDma.outChainPoll
+	jr	_ExecuteDma.outChainDone
+_ExecuteDma.outChainReady:
+	; Exactly one full packet?
+	ld	a, (outChainCsr)
+	ld	l, a
+	ld	bc, 0
+	ld	c, (hl)
+	inc	hl
+	ld	a, (hl)
+	and	a, 7
+	ld	b, a
+	ld	hl, (outChainLen)
+	or	a, a
+	sbc.s	hl, bc
+	jr	nz, _ExecuteDma.outChainDone
+	ld	hl, ti.mpUsbOutEp1	; halted meanwhile?  The B20 path drops it
+	ld	a, (outChainStall)
+	ld	l, a
+	bit	ti.bUsbEpStall-8, (hl)
+	jr	nz, _ExecuteDma.outChainDone
+	ld	a, (outChainBit)
+	ld	(ti.mpUsbFifoRxIsr), a	; cleared before the DMA (B26)
+	ex	de, hl		; remaining -= length
+	or	a, a
+	sbc	hl, bc
+	ex	de, hl
+	ld	(iy + transfer.remaining+0), e	; 2 bytes: transfer.buffers follows
+	ld	(iy + transfer.remaining+1), d
+	ld	hl, (iy + transfer.buffers)
+	ld	(ti.mpUsbDmaAddr), hl
+	add	hl, bc
+	ld	(iy + transfer.buffers), hl
+	ld	(ti.mpUsbDmaLen), bc
+	ld	hl, ti.mpUsbDmaCtrl
+	ld	a, (outChainCtrl)
+	ld	(hl), a
+	inc	a	;ti.bmUsbDmaStart
+	ld	(hl), a
+	ld	a, (hl)
+	push	de
+	call	_WaitDma
+	pop	de
+	jr	c, _ExecuteDma.outChainFailed
+	ld	hl, outChainCount
+	dec	(hl)
+	jp	nz, _ExecuteDma.outChainLoop
+_ExecuteDma.outChainDone:
+	xor	a, a		; cf = 0
+_ExecuteDma.outChainFailed:
+	ld	hl, ti.mpUsbDevIsr
+	ret
+
+;-------------------------------------------------------------------------------
 ; Waits for the device-role DMA just started to finish (B6).
 ; It gives up, as Linux's fotg210-udc does, on a DMA error or a bus reset (the
 ; host abandoned the transfer; the reset itself is left pending for the event
@@ -3758,6 +3872,7 @@ _ExecuteDma.in:
 	sbc	hl, bc
 	jp	z, _ExecuteDma.zlp
 	ld	(ti.mpUsbDmaLen), hl
+	ld	(outChainLen), hl
 	ex	de, hl
 	sbc	hl, de
 	ld	(iy + transfer.remaining), hl
@@ -3778,6 +3893,7 @@ _ExecuteDma.flush:
 	ld	hl, fifoOutAck
 	ld	a, (hl)
 	ld	(hl), 0
+	ld	(outChainBit), a	; an endpoint FIFO OUT DMA: may chain
 	or	a, a
 	jr	z, _ExecuteDma.noOutAck
 	ld	(ti.mpUsbFifoRxIsr), a
@@ -3789,11 +3905,15 @@ _ExecuteDma.noOutAck:
 	ld	(hl), bc
 	ld	l, ti.usbDmaCtrl-0x100
 	ld	(hl), a
+	ld	(outChainCtrl), a
 	inc	a	;ti.bmUsbDmaStart
 	ld	(hl), a
 	ld	a, (hl)
 	call	_WaitDma
+	jr	c, _ExecuteDma.chainFailed
+	call	_ExecuteDma.outChain
 	jr	nc, _ExecuteDma.finishZlp
+_ExecuteDma.chainFailed:
 	or	a, (iy + transfer.status)	; bufErr or xactErr
 	and	a, ~ transfer.status.active
 	or	a, transfer.status.halted
@@ -5279,6 +5399,7 @@ _HandleFifoOut:
 	add	a, a
 	add	a, ti.usbOutEp1+1-4-0x100
 	ld	l, a
+	ld	(outChainStall), a
 	ld	e, ti.bmUsbIntFifo0Out
 	ld	b, c
 	inc	b
@@ -5296,6 +5417,7 @@ _HandleFifoOut.bitStart:
 	jr	nz, _HandleFifoOut.halted
 	add	a, ti.usbFifo0Csr-0x100
 	ld	l, a
+	ld	(outChainCsr), a
 	ld	bc, (hl)
 	ld	a, d
 	ld	hl, fifoOutAck	; cleared by _ExecuteDma just before its DMA (B26)
