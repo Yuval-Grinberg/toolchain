@@ -1516,7 +1516,7 @@ ALL: List[Scenario] = [
         program="dev",
         factory=lambda: Host(_dev_script),
         expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
-                  "dev.endpoint_max_packet_size", "dev.max_packet_size_null_is_zero",
+                  "dev.fifo_layout", "dev.endpoint_max_packet_size", "dev.max_packet_size_null_is_zero",
                   "dev.vendor_out_data", "dev.bulk_echo",
                   "host.enumerated", "host.string_descriptor", "host.set_configuration",
                   "host.get_configuration", "host.get_status", "host.get_interface",
@@ -1554,7 +1554,7 @@ ALL: List[Scenario] = [
         program="dev",
         factory=lambda: Host(lambda host: _dev_script(host, halt=True)),
         expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
-                  "dev.halt_cancels_pending", "dev.bulk_after_clear_halt",
+                  "dev.fifo_layout", "dev.halt_cancels_pending", "dev.bulk_after_clear_halt",
                   "host.enumerated", "host.set_configuration", "host.halted_out_stalls",
                   "host.clear_halt", "host.bulk_after_clear_halt",
                   "host.toggle_after_clear_halt"],
@@ -1562,6 +1562,47 @@ ALL: List[Scenario] = [
         params={"halt": 1},
         timeout_ms=15000,
         hw_steps=("In WSL, first run `sudo python3 pc/hw/pc_host.py dev-halt --out output` and leave it waiting. Start the program; at 'REQ plug', plug the calculator into the PC, attach it to WSL (`usbipd attach --wsl --busid <busid>`, see pc/README.md), wait until pc_host prints the 'device ...' line (WSL has then configured it), and only then press [enter] on the calculator. The program halts its OUT endpoint; pc_host sees it with GET_STATUS and clears it. Then as for dev: dev-halt-host.json, dev-halt-UTLOG.8xv."),
+    ),
+    Scenario(
+        # Decision 3: with a third (unused) endpoint the library keeps one block
+        # per FIFO, endpoint n <-> FIFO n-1; the base scenario covers the
+        # two-block layout.
+        name="dev-3ep",
+        program="dev",
+        factory=lambda: Host(_dev_script),
+        expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
+                  "dev.fifo_layout", "dev.endpoint_max_packet_size", "dev.max_packet_size_null_is_zero",
+                  "dev.vendor_out_data", "dev.bulk_echo",
+                  "host.enumerated", "host.string_descriptor", "host.set_configuration",
+                  "host.get_configuration", "host.get_status", "host.get_interface",
+                  "host.set_interface_alt0", "host.vendor_in", "host.vendor_out",
+                  "host.unknown_vendor_request_stalls", "host.unknown_vendor_nodata_stalls", "host.bulk_echo",
+                  "host.no_unexpected_dma"],
+        post_check=_dev_post_check,
+        params={"halt": 0, "eps": 3},
+        xfail={
+            "host.get_interface": "D23: documented only, F13 not in this effort (decision 2026-12-19)",
+            "host.set_interface_alt0": "D23: documented only, F13 not in this effort (decision 2026-12-19)",
+        },
+        timeout_ms=30000,
+        hw_steps=("As for dev, with `sudo python3 pc/hw/pc_host.py dev-3ep --out output`: dev-3ep-host.json, dev-3ep-UTLOG.8xv."),
+    ),
+    Scenario(
+        # Decision 3: with a third (unused) endpoint the library keeps one block
+        # per FIFO, endpoint n <-> FIFO n-1; the base scenario covers the
+        # two-block layout.
+        name="dev-halt-3ep",
+        program="dev",
+        factory=lambda: Host(lambda host: _dev_script(host, halt=True)),
+        expected=["dev.init", "dev.configured", "dev.role_is_device", "dev.endpoints",
+                  "dev.fifo_layout", "dev.halt_cancels_pending", "dev.bulk_after_clear_halt",
+                  "host.enumerated", "host.set_configuration", "host.halted_out_stalls",
+                  "host.clear_halt", "host.bulk_after_clear_halt",
+                  "host.toggle_after_clear_halt"],
+        post_check=_dev_post_check,
+        params={"halt": 1, "eps": 3},
+        timeout_ms=15000,
+        hw_steps=("As for dev-halt, with `sudo python3 pc/hw/pc_host.py dev-halt-3ep --out output`: dev-halt-3ep-host.json, dev-halt-3ep-UTLOG.8xv."),
     ),
     Scenario(
         name="hub",

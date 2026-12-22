@@ -112,6 +112,13 @@ typedef enum usb_event {
   /// the host first uses them or sends a class or vendor request.
   /// \p event_data The const usb_configuration_descriptor_t * that was selected
   /// by the host.
+  /// The library also lays out the controller's endpoint FIFOs then.  With
+  /// one or two endpoints (besides the default control endpoint) in the
+  /// configuration's alternate setting 0, each gets a FIFO with two 512-byte
+  /// blocks, so the controller can take or send the next packet while the
+  /// program handles one: the first endpoint FIFO 0, the second FIFO 2.  With
+  /// more, endpoint n uses FIFO n-1 with one block, and only endpoints 1 to 4
+  /// have a FIFO.  The FIFOn short packet interrupts below follow that layout.
   USB_HOST_CONFIGURE_EVENT,
   // Raw interrupt events.  They are dispatched for every enabled interrupt of
   // their kind, in every build.  USB_DEVICE_IDLE_INTERRUPT and

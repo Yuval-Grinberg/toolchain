@@ -7,9 +7,9 @@
  * a root device that does not exist, following garbage pointers.
  *
  * Mode 1 makes such status for real (device role): the host sends a bulk
- * OUT packet that no transfer takes, so it stays in FIFO 1 with its OUT
- * status set; then the host goes away and the library is restarted, with
- * the packet still there and no root device.
+ * OUT packet that no transfer takes, so it stays in endpoint 2's FIFO with
+ * its OUT status set; then the host goes away and the library is restarted,
+ * with the packet still there and no root device.
  */
 #include <string.h>
 
@@ -52,8 +52,9 @@ static usb_error_t events_for(unsigned ms) {
     return error;
 }
 
-/* Endpoint 2 OUT's FIFO, as usb_Init mapped it (endpoint map 0xE201A1,
- * high nibble: FIFO 1 normally, 2 in a P1 prototype build): its byte count
+/* Endpoint 2 OUT's FIFO, as the library mapped it (endpoint map 0xE201A1,
+ * high nibble: FIFO 1 with more than two endpoints, FIFO 2 when the
+ * configuration has two and gets two-block FIFOs): its byte count
  * and its OUT interrupt status. */
 #define EP2_OUT_FIFO() (*(volatile uint8_t *)0xE201A1 >> 4 & 3)
 #define FIFO1_BYTES() (*(volatile uint16_t *)(0xE201B0 + 4 * EP2_OUT_FIFO()) & 0x7FF)

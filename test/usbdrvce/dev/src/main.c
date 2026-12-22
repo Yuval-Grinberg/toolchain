@@ -184,8 +184,11 @@ int main(void) {
     unsigned i, ok;
     /* 1 for scenario dev-halt, which runs only the halt test. */
     unsigned halt_test = usbtest_param("halt", 0);
+    /* 3 for scenarios dev-3ep and dev-halt-3ep: one-block FIFO layout. */
+    unsigned eps = usbtest_param("eps", 2);
 
-    NOTE("start");
+    test_device_endpoints(eps);
+    NOTE("start (%u endpoints)", eps);
     error = usb_Init(handler, NULL, &standard, USB_DEFAULT_INIT_FLAGS);
     CHECK("dev.init", error == USB_SUCCESS, "usb_Init -> %d", error);
     REQUEST("plug");
@@ -206,6 +209,24 @@ int main(void) {
         usb_Cleanup();
         DONE();
         return 0;
+    }
+    {
+        /* The FIFO layout the library chose at SET_CONFIGURATION: endpoint
+         * map (0xE201A0, endpoints 1-4) and FIFO config (0xE201AC, FIFOs
+         * 0-3; bits 2-3 blocks - 1, bit 5 enabled).  Two endpoints: OUT 2
+         * (first in the descriptor) on FIFO 0 and IN 1 on FIFO 2, two blocks
+         * each, FIFOs 1 and 3 off and every other endpoint number pointing
+         * at them.  Three: endpoint n on FIFO n-1, one block each. */
+        const volatile uint8_t *map = (const volatile uint8_t *)0xE201A0;
+        const volatile uint8_t *cfg = (const volatile uint8_t *)0xE201AC;
+        bool layout = eps == 2
+            ? map[0] == 0x22 && map[1] == 0x00 && map[2] == 0x11 && map[3] == 0x33 &&
+              (cfg[0] & 0x3C) == 0x24 && (cfg[2] & 0x3C) == 0x24 && !cfg[1] && !cfg[3]
+            : map[0] == 0x00 && map[1] == 0x11 && map[2] == 0x22 && map[3] == 0x33 &&
+              (cfg[0] & 0x3C) == 0x20 && (cfg[1] & 0x3C) == 0x20 &&
+              (cfg[2] & 0x3C) == 0x20 && !cfg[3];
+        CHECK("dev.fifo_layout", layout, "%u eps: map %02X %02X %02X %02X cfg %02X %02X %02X %02X",
+              eps, map[0], map[1], map[2], map[3], cfg[0], cfg[1], cfg[2], cfg[3]);
     }
     if (halt_test) {
         halt_and_clear(out, in);

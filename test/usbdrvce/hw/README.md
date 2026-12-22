@@ -106,7 +106,7 @@ PC's (`*-host.json`) are the bus-side rates.
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`, `bw-dev`,
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `os-device`, `bw-dev`,
      `bw-dev-burst`, `bw-dev-tight`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`,
      `frames-work`, `hsprobe`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);

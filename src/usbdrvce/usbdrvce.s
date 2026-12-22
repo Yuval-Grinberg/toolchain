@@ -361,6 +361,7 @@ periodicLinked:          .space 3  ; endpoints linked into the periodic list, of
 fifoOutAck:              .space 1  ; OUT status bit _ExecuteDma clears before its DMA (B25, B26)
 fifoMoved:               .space 1  ; DMAs started in this _HandleDevFifoInt pass
 fifoPassStart:           .space 3  ; Timer 2 bits 8-23 when _HandleDevFifoInt began
+fifoNext:                .space 1  ; two-block mode: the next endpoint's FIFO + 1; 0: one block, by number
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -666,20 +667,7 @@ usb_Init.freeAddresses:
 	ld	(currentDescriptors), hl
 usb_Init.nonDefaultStandardDescriptors:
 	ld	hl, ti.mpUsbFifo0Cfg
-	ld	(hl), a	;0
-	inc	l	;ti.usbFifo1Cfg-$100
-	inc	bc
-	ld	(hl), bc	;0
-	ld	l, ti.usbFifo0Map-0x100
-	ld	(hl), 0x01
-	inc	l	;ti.usbFifo1Map-$100
-	ld	bc, 0x040302
-	ld	(hl), bc
-	ld	l, ti.usbEp1Map-0x100
-	ld	(hl), a	;$00
-	inc	l	;ti.usbEp2Map-$100
-	ld	bc, 0x332211
-	ld	(hl), bc
+	call	_ResetFifoMaps	; a = 0
 	ld	l, ti.usbIdle-0x100
 	ld	(hl), 7
 	ld	l, h	;ti.usbDevCtrl+1-$100
@@ -3257,6 +3245,9 @@ assert (ti.bmUsbRole >> 16 == ti.bmUsbDmaCxFifo)
 assert (ti.bmUsbRole >> 16 == ti.usbFifoIn)
 	and	a, c
 	ld	c, a
+	ld	a, (fifoNext)
+	or	a, a
+	jr	nz, _CreateEndpoint.twoBlocks
 	ld	hl, ti.mpUsbFifo0Map-1
 	ld	a, l
 	add	a, b
@@ -3265,11 +3256,38 @@ assert (ti.bmUsbRole >> 16 == ti.usbFifoIn)
 	and	a, ~ ti.bmUsbFifoDir
 	or	a, c
 	ld	(hl), a
+	ld	e, ti.bmUsbFifoEn
+	jr	_CreateEndpoint.fifoCfg
+_CreateEndpoint.twoBlocks:
+	; _SetFifoMode chose two blocks: this endpoint gets FIFO a-1 (0 or 2)
+	ld	e, a
+	add	a, 2
+	ld	(fifoNext), a
+	ld	hl, ti.mpUsbEp1Map-1
+	ld	a, l
+	add	a, b
+	ld	l, a
+	ld	a, e
+	dec	a
+	ld	d, a
+.rept 4
+	rlca
+.endr
+	or	a, d
+	ld	(hl), a		; both directions, as usb_Init's map
+	ld	a, ti.usbFifo0Map-1-0x100
+	add	a, e
+	ld	l, a
+	ld	a, b
+	or	a, c
+	ld	(hl), a		; endpoint and direction
+	ld	e, ti.bmUsbFifoEn | 1 << ti.bUsbFifoNumBlks
+_CreateEndpoint.fifoCfg:
 assert (ti.usbFifo0Cfg > ti.usbFifo0Map)
 	set_mask	ti.usbFifo0Cfg ^ ti.usbFifo0Map, l
 	ld	a, (iy + (endpoint.transferInfo - endpoint))
 	and	a, endpoint.transferInfo.type
-	or	a, ti.bmUsbFifoEn
+	or	a, e
 	ld	(hl), a
 	ld	a, ti.usbOutEp1+1-4-0x100
 assert (ti.usbOutEp1 > ti.usbInEp1)
@@ -3287,6 +3305,12 @@ assert (ti.usbOutEp1 > ti.usbInEp1)
 	ld	(hl), a
 	dec	l
 	ld	(hl), e
+	ld	a, (fifoNext)
+	or	a, a
+	jr	z, _CreateEndpoint.fifoBit	; one block: FIFO b-1
+	sub	a, 2
+	ld	b, a		; two blocks: the FIFO just assigned, + 1
+_CreateEndpoint.fifoBit:
 	xor	a, a
 	scf
 _CreateEndpoint.shift:
@@ -3413,6 +3437,101 @@ _CleanupEndpoint.cleanup:
 _CleanupEndpoint.popreturn:
 	pop	de
 	pop	ix
+	ret
+
+;-------------------------------------------------------------------------------
+; Restores usb_Init's FIFO setup: FIFO n serves endpoint n+1 (both
+; directions), one block each, all disabled until _CreateEndpoint.
+; Input:
+;  hl = any USB register in 0xE201xx
+; Output:
+;  a = 0
+;  bc = ?
+_ResetFifoMaps:
+	ld	l, ti.usbFifo0Cfg-0x100
+	xor	a, a
+	ld	(hl), a
+	inc	l	;ti.usbFifo1Cfg-$100
+	ld	bc, 0
+	ld	(hl), bc
+	ld	l, ti.usbFifo0Map-0x100
+	ld	bc, 0x030201
+	ld	(hl), bc
+	ld	l, ti.usbFifo3Map-0x100
+	ld	(hl), 0x04
+	ld	l, ti.usbEp1Map-0x100
+	ld	bc, 0x221100
+	ld	(hl), bc
+	ld	l, ti.usbEp4Map-0x100
+	ld	(hl), 0x33
+	ret
+
+;-------------------------------------------------------------------------------
+; Device role, SET_CONFIGURATION: chooses the FIFO layout before the
+; configuration's endpoints are created.  With one or two endpoints (in
+; alternate setting 0, any type) they get FIFOs 0 and 2, in that order, with
+; two 512-byte blocks each, so the controller holds the next packet while
+; the library handles one (double buffering; USB_ANALYSIS 10.8).  A
+; two-block FIFO also takes the next FIFO's buffer, so FIFOs 1 and 3 stay
+; disabled, and every endpoint number not configured points at them.  With
+; more endpoints the usb_Init layout stays: endpoint n <-> FIFO n-1, one
+; block each.
+; Input:
+;  ix = configuration descriptor
+; Output:
+;  zf = set
+;  a, bc, de, hl = ?
+;  ix = configuration descriptor
+_SetFifoMode:
+	push	ix
+	ld	hl, 0
+	ld	l, (ix + configurationDescriptor.wTotalLength+0)
+	ld	h, (ix + configurationDescriptor.wTotalLength+1)
+	ld	de, 0
+	ld	bc, 0		; b = alternate setting, c = endpoints
+_SetFifoMode.count:
+	ld	e, (ix + descriptor.bLength)
+	ld	a, e
+	or	a, a
+	jr	z, _SetFifoMode.counted
+	sbc	hl, de
+	jr	c, _SetFifoMode.counted
+	ld	a, (ix + descriptor.bDescriptorType)
+	cp	a, INTERFACE_DESCRIPTOR
+	jr	nz, _SetFifoMode.notInterface
+	ld	b, (ix + interfaceDescriptor.bAlternateSetting)
+_SetFifoMode.notInterface:
+	cp	a, ENDPOINT_DESCRIPTOR
+	jr	nz, _SetFifoMode.next
+	inc	b
+	dec	b
+	jr	nz, _SetFifoMode.next
+	inc	c
+_SetFifoMode.next:
+	add	ix, de
+	add	hl, de
+	or	a, a
+	sbc	hl, de
+	jr	nz, _SetFifoMode.count
+_SetFifoMode.counted:
+	pop	ix
+	ld	hl, ti.mpUsbFifo0Cfg
+	ld	e, c
+	call	_ResetFifoMaps
+	ld	a, e
+	dec	a
+	cp	a, 2		; 1 or 2 endpoints
+	ld	a, 0
+	jr	nc, _SetFifoMode.set
+	ld	l, ti.usbEp1Map-0x100
+	ld	bc, 0x113311
+	ld	(hl), bc
+	ld	l, ti.usbEp4Map-0x100
+	ld	(hl), 0x33
+	inc	a		; FIFO 0 first
+_SetFifoMode.set:
+	ld	(fifoNext), a
+	cp	a, a
 	ret
 
 ;-------------------------------------------------------------------------------
@@ -4259,7 +4378,7 @@ _HandleCxSetupInt.return:
 _HandleCxSetupInt.notSetAddress:
 	djnz	_HandleCxSetupInt.notGetDescriptor
 	xor	a, DEVICE_TO_HOST | STANDARD_REQUEST | RECIPIENT_DEVICE
-	jr	z, _HandleCxSetupInt.getDescriptor
+	jp	z, _HandleCxSetupInt.getDescriptor
 _HandleCxSetupInt.notGetDescriptor:
 	djnz	_HandleCxSetupInt.notSetDescriptor
 _HandleCxSetupInt.notSetDescriptor:
@@ -4300,6 +4419,7 @@ _HandleCxSetupInt.findConfigurationDescriptor:
 	ld	a, e
 	djnz	_HandleCxSetupInt.findConfigurationDescriptor
 _HandleCxSetupInt.foundConfigurationDescriptor:
+	call	z, _SetFifoMode
 	ld	iy, (rootHub.child)
 	ld	de, (ix + configurationDescriptor.wTotalLength)
 	ld	b, (ix + configurationDescriptor.bNumInterfaces)
@@ -4442,8 +4562,9 @@ _HandleCxSetupInt.min:
 ; on hardware a packet the host sent while the endpoint was STALLed stays in
 ; it and was delivered after the clear (B20).  Whether the FIFO reset bit
 ; clears itself is undocumented (Linux only writes 1), so it is written 1
-; and then 0 too.  usb_Init maps endpoint n to FIFO n-1; endpoints 5-8 have
-; none.
+; and then 0 too.  The FIFO comes from the endpoint map, which _SetFifoMode
+; and _CreateEndpoint set for both directions; with one block per FIFO,
+; endpoints 5-8 have none.
 ; Input:
 ;  hl = endpoint register+1 (_HandleCxSetupInt.lookupEndpointRegister)
 ; Output:
@@ -4460,13 +4581,28 @@ _ClearEndpointStall:
 assert (ti.usbOutEp1 & 0x1C == 0) & (ti.usbInEp1 & 0x1C == 0)
 	ld	a, l
 	and	a, 0x1C ; (endpoint-1)*4, for IN and OUT
-	cp	a, 4 << 2
-	ret	nc
 	push	hl
+	rrca
+	rrca
+	add	a, ti.usbEp1Map-0x100
+	ld	l, a
+	cp	a, ti.usbEp5Map-0x100
+	jr	c, _ClearEndpointStall.mapped
+	ld	a, (fifoNext)
+	or	a, a
+	jr	z, _ClearEndpointStall.noFifo
+_ClearEndpointStall.mapped:
+	ld	a, (hl)
+	and	a, 0x0F
+	cp	a, 4
+	jr	nc, _ClearEndpointStall.noFifo
+	add	a, a
+	add	a, a
 	add	a, ti.usbFifo0Csr+1-0x100
 	ld	l, a
 	set	ti.bUsbFifoReset-8, (hl)
 	res	ti.bUsbFifoReset-8, (hl)
+_ClearEndpointStall.noFifo:
 	pop	hl
 	ret
 
@@ -5107,8 +5243,43 @@ _HandleCxAbortInt:
 	jp	_DispatchEvent
 
 
-; FIFO OUT status: a = endpoint, bc = FIFO CSR, e = the FIFO's OUT status bit.
+; FIFO OUT status.  The FIFO's endpoint comes from its map (_SetFifoMode).
+; B20: on hardware a packet the host sends to a halted OUT endpoint gets STALL
+; but still lands in the FIFO, where a receive scheduled while the endpoint is
+; halted (or after the clear) would get it.  Drop it.
+; Input:
+;  a = FIFO (0-3)
+;  hl = any USB register in 0xE201xx
 _HandleFifoOut:
+	ld	c, a
+	add	a, ti.usbFifo0Map-0x100
+	ld	l, a
+	ld	a, (hl)
+	and	a, ti.bmUsbFifoEp
+	ld	d, a		; endpoint
+	add	a, a
+	add	a, a
+	add	a, ti.usbOutEp1+1-4-0x100
+	ld	l, a
+	ld	e, ti.bmUsbIntFifo0Out
+	ld	b, c
+	inc	b
+	jr	_HandleFifoOut.bitStart
+_HandleFifoOut.bit:
+.rept ti.bUsbIntFifo1Out-ti.bUsbIntFifo0Out
+	sla	e
+.endr
+_HandleFifoOut.bitStart:
+	djnz	_HandleFifoOut.bit	; e = the FIFO's OUT status bit
+	ld	a, c
+	add	a, a
+	add	a, a		; FIFO * 4
+	bit	ti.bUsbEpStall-8, (hl)
+	jr	nz, _HandleFifoOut.halted
+	add	a, ti.usbFifo0Csr-0x100
+	ld	l, a
+	ld	bc, (hl)
+	ld	a, d
 	ld	hl, fifoOutAck	; cleared by _ExecuteDma just before its DMA (B26)
 	ld	(hl), e
 	call	_ExecuteDma
@@ -5136,29 +5307,24 @@ _HandleFifoOut.stale:
 	ld	(hl), a
 	cp	a, a
 	ret
-
-.irp fifo, 0, 1, 2, 3
-_HandleFifo\fifo\()OutInt:
-	; B20: on hardware a packet the host sends to a halted OUT endpoint gets
-	; STALL but still lands in the FIFO, where a receive scheduled while the
-	; endpoint is halted (or after the clear) would get it.  Drop it.
-	; usb_Init maps FIFO n to endpoint n+1.
-	ld	l, ti.usbOutEp1+1+\fifo*(ti.usbOutEp2-ti.usbOutEp1)-0x100
-	bit	ti.bUsbEpStall-8, (hl)
-	jr	nz, _HandleFifo\fifo\()OutHalted
-	ld	l, ti.usbFifo\fifo\()Csr-0x100
-	ld	bc, (hl)
-	ld	a, \fifo+0x01
-	ld	e, ti.bmUsbIntFifo\fifo\()Out
-	jp	_HandleFifoOut
-_HandleFifo\fifo\()OutHalted:
-	ld	l, ti.usbFifo\fifo\()Csr+1-0x100
+_HandleFifoOut.halted:
+	add	a, ti.usbFifo0Csr+1-0x100
+	ld	l, a
 	set	ti.bUsbFifoReset-8, (hl)
 	res	ti.bUsbFifoReset-8, (hl)
 	ld	l, ti.usbFifoRxIsr-0x100
-	ld	(hl), ti.bmUsbIntFifo\fifo\()Out | ti.bmUsbIntFifo\fifo\()Spk
+	ld	a, e
+assert (ti.bmUsbIntFifo0Spk == ti.bmUsbIntFifo0Out << 1)
+	rlca
+	or	a, e
+	ld	(hl), a		; OUT and short packet
 	cp	a, a
 	ret
+
+.irp fifo, 0, 1, 2, 3
+_HandleFifo\fifo\()OutInt:
+	ld	a, \fifo
+	jp	_HandleFifoOut
 
 _HandleFifo\fifo\()SpkInt:
 	ld	(hl), ti.bmUsbIntFifo\fifo\()Spk
@@ -5166,7 +5332,10 @@ _HandleFifo\fifo\()SpkInt:
 	jp	_DispatchEvent
 
 _HandleFifo\fifo\()InInt:
-	ld	a, \fifo+0x81
+	ld	l, ti.usbFifo\fifo\()Map-0x100	; the FIFO's endpoint (_SetFifoMode)
+	ld	a, (hl)
+	and	a, ti.bmUsbFifoEp
+	or	a, 0x80
 	call	_ExecuteDma
 	ret	c
 	ld	hl, ti.mpUsbFifoTxIsr
