@@ -358,6 +358,7 @@ timerArmed:              .space 1  ; non-zero while timer 2 match 1 may interrup
 cxSetupResult:           .space 1  ; what the last setup wrote to the CX FIFO register
 resetList:               .space 3
 periodicLinked:          .space 3  ; endpoints linked into the periodic list, of any type
+fifoOutAck:              .space 1  ; OUT status bit _ExecuteDma clears before its DMA (B25, B26)
 .irp type, async, intr
                          .space 1  ; clobber
 \type\()CleanupReady:    .space 1
@@ -2137,13 +2138,30 @@ assert (~ISOCHRONOUS_TRANSFER-1)
 	jr	nz, usb_ScheduleTransfer.queue
 	jp	_Error.NOT_SUPPORTED
 usb_ScheduleTransfer.device:
-	jr	nc, usb_ScheduleTransfer.queue
+	jr	nc, usb_ScheduleTransfer.deviceOut
 	ld	a, (iy + (endpoint.overlay.fifo - endpoint))
 	cpl
 	ld	hl, ti.mpUsbFifoTxImr
 	and	a, (hl)
 	ld	(hl), a
 assert (ti.mpUsbFifoTxImr >> 8 & 0xFF == 1)
+	jr	usb_ScheduleTransfer.queue
+usb_ScheduleTransfer.deviceOut:
+	; B25: unmask the FIFO's OUT status, masked while nothing was queued.
+	; The FIFO's DMA select bit is 1 << n, its OUT status bit 1 << 2n.
+	push	bc
+	push	hl
+	ld	a, (iy + (endpoint.overlay.fifo - endpoint))
+	ld	b, a
+	ld	c, a
+	mlt	bc
+	ld	a, c
+	cpl
+	ld	hl, ti.mpUsbFifoRxImr
+	and	a, (hl)
+	ld	(hl), a
+	pop	hl
+	pop	bc
 usb_ScheduleTransfer.queue:
 	ld	a, h
 	and	a, 1
@@ -3612,6 +3630,20 @@ _ExecuteDma.in:
 	add	hl, bc
 	ld	(iy + transfer.buffers), hl
 _ExecuteDma.flush:
+	; B26: an OUT FIFO's status is cleared here, just before the DMA, not
+	; after it: the FIFO takes the host's next packet as soon as the DMA has
+	; emptied it, and a clear after the DMA could wipe that packet's status.
+	; (Nothing else can tell: the FIFO byte count rises while a packet is
+	; still arriving.)
+	push	af
+	ld	hl, fifoOutAck
+	ld	a, (hl)
+	ld	(hl), 0
+	or	a, a
+	jr	z, _ExecuteDma.noOutAck
+	ld	(ti.mpUsbFifoRxIsr), a
+_ExecuteDma.noOutAck:
+	pop	af
 	ld	hl, ti.mpUsbDmaAddr
 	ld	(hl), bc
 	ld	l, ti.usbDmaCtrl-0x100
@@ -5024,6 +5056,37 @@ _HandleCxAbortInt:
 	ld	a, USB_CONTROL_ABORT_INTERRUPT
 	jp	_DispatchEvent
 
+
+; FIFO OUT status: a = endpoint, bc = FIFO CSR, e = the FIFO's OUT status bit.
+_HandleFifoOut:
+	ld	hl, fifoOutAck	; cleared by _ExecuteDma just before its DMA (B26)
+	ld	(hl), e
+	call	_ExecuteDma
+	ld	hl, fifoOutAck
+	ld	a, (hl)		; still set: no DMA started
+	ld	(hl), 0
+	ld	hl, ti.mpUsbFifoRxImr
+	ret	c
+	or	a, a
+	ret	z
+	; B25: no receive queued.  The packet stays in the FIFO with its status;
+	; cleared, nothing would ever fetch it (queueing a receive does not look
+	; at the FIFO).  Mask the status instead, as an IN FIFO with nothing to
+	; send is masked; usb_ScheduleTransfer unmasks it.  With no root device
+	; (unplugged, or the state usb_Init found: B9) clear it, as before.
+	ld	de, (rootHub.child)
+	bit	0, e
+	jr	nz, _HandleFifoOut.stale
+	or	a, (hl)
+	ld	(hl), a
+	cp	a, a
+	ret
+_HandleFifoOut.stale:
+	ld	l, ti.usbFifoRxIsr-0x100
+	ld	(hl), a
+	cp	a, a
+	ret
+
 .irp fifo, 0, 1, 2, 3
 _HandleFifo\fifo\()OutInt:
 	; B20: on hardware a packet the host sends to a halted OUT endpoint gets
@@ -5036,12 +5099,8 @@ _HandleFifo\fifo\()OutInt:
 	ld	l, ti.usbFifo\fifo\()Csr-0x100
 	ld	bc, (hl)
 	ld	a, \fifo+0x01
-	call	_ExecuteDma
-	ret	c
-	ld	hl, ti.mpUsbFifoRxIsr
-	ld	(hl), ti.bmUsbIntFifo\fifo\()Out
-	cp	a, a
-	ret
+	ld	e, ti.bmUsbIntFifo\fifo\()Out
+	jp	_HandleFifoOut
 _HandleFifo\fifo\()OutHalted:
 	ld	l, ti.usbFifo\fifo\()Csr+1-0x100
 	set	ti.bUsbFifoReset-8, (hl)
