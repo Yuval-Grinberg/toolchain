@@ -92,6 +92,12 @@ stream as one transfer, and with the ready handshake (vendor IN 0x13) it
 starts only once the calculator has its first transfer queued. The `-work`
 variants run app work between `usb_HandleEvents` calls and report the CPU
 share an app keeps (`*_headroom_permille`).
+`bw-dev-tight` is `bw-dev` with a wait loop of nothing but
+`usb_HandleEvents()` calls: what a program that only pumps events gets.
+Run its PC side as `pc_host.py bw-dev`, and copy `output/bw-dev-host.json`
+to `output/bw-dev-tight-host.json` before `run_hw_tests.py report`.
+The calculator-side figures of a stream include any wait for [enter]; the
+PC's (`*-host.json`) are the bus-side rates.
 
 **Each device-role scenario.**
 1. In WSL: `sudo python3 pc/hw/pc_host.py <scenario> --out output`. It
@@ -101,7 +107,8 @@ share an app keeps (`*_headroom_permille`).
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
    - `1234:DE0C`: the test device (`dev`, `dev-halt`, `os-device`, `bw-dev`,
-     `bw-dev-burst`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`, `frames-work`);
+     `bw-dev-burst`, `bw-dev-tight`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`,
+     `frames-work`, `hsprobe`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
    - `0451:E008`: TI's own ID.
    The first time each ID appears, run `usbipd bind --busid <busid>`. Then

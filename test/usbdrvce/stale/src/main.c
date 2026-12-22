@@ -52,11 +52,14 @@ static usb_error_t events_for(unsigned ms) {
     return error;
 }
 
-/* FIFO 1 (endpoint 2 OUT): its byte count and its OUT interrupt status. */
-#define FIFO1_BYTES() (*(volatile uint16_t *)0xE201B4 & 0x7FF)
-#define FIFO1_OUT_STATUS() (*(volatile uint8_t *)0xE20148 & 0x04)
+/* Endpoint 2 OUT's FIFO, as usb_Init mapped it (endpoint map 0xE201A1,
+ * high nibble: FIFO 1 normally, 2 in a P1 prototype build): its byte count
+ * and its OUT interrupt status. */
+#define EP2_OUT_FIFO() (*(volatile uint8_t *)0xE201A1 >> 4 & 3)
+#define FIFO1_BYTES() (*(volatile uint16_t *)(0xE201B0 + 4 * EP2_OUT_FIFO()) & 0x7FF)
+#define FIFO1_OUT_STATUS() (*(volatile uint8_t *)0xE20148 & 1 << 2 * EP2_OUT_FIFO())
 
-/* Waits up to 300 ms, handling no events, for a packet in FIFO 1. */
+/* Waits up to 300 ms, handling no events, for a packet in that FIFO. */
 static void wait_for_packet(void) {
     uint32_t start = usb_GetCycleCounter();
     while (usbtest_ms_since(start) < 300 && !(FIFO1_BYTES() && FIFO1_OUT_STATUS())) {
@@ -73,7 +76,7 @@ static int left_in_fifo(void) {
      * packet and its status stay, as the OS link leaves them. */
     wait_for_packet();
     CHECK("stale.dev_packet_left", FIFO1_BYTES() == 64 && FIFO1_OUT_STATUS(),
-          "FIFO 1: %u bytes, OUT status %u", FIFO1_BYTES(), FIFO1_OUT_STATUS() != 0);
+          "FIFO %u: %u bytes, OUT status %u", EP2_OUT_FIFO(), FIFO1_BYTES(), FIFO1_OUT_STATUS() != 0);
     REQUEST("unplug");
     usb_Cleanup();
     /* The library starts with the packet and its status left over and no

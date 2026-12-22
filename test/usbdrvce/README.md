@@ -60,10 +60,21 @@ be given instead of `AUTOTESTER_ROM` and the default `../../clibs.8xg`.
 | Drivers | `msd`, `srl-host`, `srl-device` | msddrvce and srldrvce on top of usbdrvce |
 | OS | `os-none`, `os-idle`, `os-host`, `os-device`, `hwcheck` | the OS's own link working after the program exits; OS entry points the library calls |
 | Performance | `perf`, `perf-6mhz`, `perf-flash10`, `timing` | costs, enumeration timeline, stack and heap use; `timing` checks the harness |
-| Bandwidth | `bw-bulk`, `bw-queue`, `bw-ctrl`, `bw-mix`, `bw-dev`, `msd-bw`, `srl-bw` | throughput in both roles and through the drivers |
+| Bandwidth | `bw-bulk`, `bw-queue`, `bw-ctrl`, `bw-mix`, `bw-dev`, `bw-dev-tight`, `msd-bw`, `srl-bw` | throughput in both roles and through the drivers; `bw-dev-tight` waits with nothing but `usb_HandleEvents()` calls |
+| Speed | `hsprobe`, `hsprobe-hs` | whether the device role can run at high speed (it cannot: the port fails to enable) |
 
 Each scenario names its program directory (`program=` in `scenarios.py`);
 several scenarios can share one program with different parameters.
+
+**Per-packet trace (`trace_report.py`).** `bwdev` records a trace of each
+device-role packet (FIFO status seen, DMA start, DMA done: Timer 2 cycles,
+SOF frame number) when the library was built with the trace hooks, which
+exist only on the investigation branch `usb/investigate-dev-throughput`
+(`--defsym USBDRVCE_TRACE=1`). `python3 trace_report.py UTRACE.8xv` (from
+the calculator) or `trace_report.py <log> --scenario bw-dev-tight` (CEmu)
+prints per-packet periods, the DMA time and packets per frame. On a wrong
+OUT chunk `bwdev` also logs a packet map: which 64-byte packet of the
+reference each packet of the chunk holds.
 
 ## Timing and metrics
 

@@ -223,6 +223,14 @@ def _stale_fifo_script(host):
     yield from host.bulk_out(2, bytes(range(64)), timeout_ms=200)
 
 
+def _hsprobe_script(host):
+    """Host side of hsprobe: enumerate and configure, nothing else (CEmu has
+    no high speed, so this only checks the program's flow)."""
+    yield from host.enumerate(address=7)
+    yield from host.set_configuration(1)
+    yield from host.sleep(200)
+
+
 def _stale_fresh_script(host):
     """Second host of stale-fifo: 16 bytes of 0xA5 to endpoint 2, then a
     64-byte packet nobody takes before the host goes away (the unplug race).
@@ -305,7 +313,10 @@ def _frames_script(host, frames: int):
     r["host.frames_in"] = (good == frames, f"{good} of {frames} frames intact, {fps}, "
                            f"{_bwdev_rate(frames * FRAME_BYTES, ms)}")
     host.flags["frames_in_ms"] = ms
-    status, _ = yield from host.control(0x40, 0x12, 0, 0, 0)
+    # The program may still be reporting the IN stream: in CEmu its profile
+    # request (usbtest_profile) spins without handling events until the
+    # runner answers, which can outlast 500 ms (as bw-dev's vendor phase).
+    status, _ = yield from host.control(0x40, 0x12, 0, 0, 0, timeout_ms=3000)
     r["host.frames_done"] = (status == done, status)
 
 
@@ -381,14 +392,28 @@ def _bwdev_script(host, kib: int, burst: bool = False, sync: bool = False):
                           f"{_bwdev_rate(timed * BWDEV_CHUNK, ms)}")
     host.flags["bwdev_in_ms"] = ms
 
-    good, t0 = 0, host.ms
-    for _ in range(BWDEV_CONTROLS):
+    # The program answers ready again once it has reported the streams and
+    # pumps events for this phase.  Before, a request could arrive while it
+    # was still reporting: in CEmu its profile request (usbtest_profile)
+    # spins without handling events until the runner answers, which can
+    # outlast the 500 ms timeout (it depends on the runner's own speed), and
+    # one request in 200 was lost.  A lost poll here is retried.
+    r["host.bwdev_ready_vendor"] = ((yield from _stream_wait_ready(host)), "no ready answer")
+    good, t0, bad = 0, host.ms, None
+    for i in range(BWDEV_CONTROLS):
         status, data = yield from host.control(0xC0, 0x11, 0, 0, 64)
-        good += status == done and data == ref[:64]
+        ok = status == done and data == ref[:64]
+        good += ok
+        if not ok and bad is None:
+            data = bytes(data or b"")
+            diff = next((j for j in range(min(len(data), 64)) if data[j] != ref[j]), None)
+            bad = (f"; first bad: #{i}, status {status}, {len(data)} bytes"
+                   + (f", byte {diff} {data[diff]:02X} not {ref[diff]:02X}" if diff is not None else "")
+                   + f", starts {data[:8].hex()}")
     ms = host.ms - t0
     rate = f"{BWDEV_CONTROLS * 1000 // ms} per second" if ms > 0 else "too fast to time"
     r["host.bwdev_vendor_in"] = (good == BWDEV_CONTROLS,
-                                 f"{good} of {BWDEV_CONTROLS} intact, {rate}")
+                                 f"{good} of {BWDEV_CONTROLS} intact, {rate}{bad or ''}")
     status, _ = yield from host.control(0x40, 0x12, 0, 0, 0)
     r["host.bwdev_done"] = (status == done, status)
 
@@ -397,7 +422,7 @@ BWDEV_CONTROLS = 200
 BWDEV_4M_EXPECTED = ["bwdev.init", "bwdev.configured", "bwdev.host_polled", "bwdev.out_intact", "bwdev.in_sent",
                      "bwdev.host_finished", "bwdev.pool_intact", "host.enumerated",
                      "host.set_configuration", "host.bwdev_ready_out", "host.bwdev_out",
-                     "host.bwdev_ready_in", "host.bwdev_in", "host.bwdev_vendor_in",
+                     "host.bwdev_ready_in", "host.bwdev_in", "host.bwdev_ready_vendor", "host.bwdev_vendor_in",
                      "host.bwdev_done"]
 
 
@@ -763,7 +788,8 @@ def make_8xv(name: str, data: bytes, archived: bool = False) -> bytes:
 # symbols (fixed RAM addresses) from usbdrvce.o. In CEmu the runner answers
 # REQ param with them; on the calculator (and --hw-mode) they go in UTPARAM.
 PROGRAM_SYMBOLS = {"perf": ("freeList32Align32", "freeList64Align256"),
-                   "bwdev": ("freeList32Align32", "freeList64Align256")}
+                   "bwdev": ("freeList32Align32", "freeList64Align256",
+                             "tracePos", "traceEnd")}  # trace: only in a USBDRVCE_TRACE build
 
 
 def symbol_params(program: str) -> Dict[str, int]:
@@ -1202,6 +1228,43 @@ ALL: List[Scenario] = [
         timeout_ms=60000,
     ),
     Scenario(
+        # Throughput investigation step 3: bw-dev with the lean wait loop
+        # (param tight), the rate the library allows when the app only pumps
+        # events.  Run with a USBDRVCE_TRACE library for the per-packet trace.
+        name="bw-dev-tight",
+        program="bwdev",
+        factory=lambda: Host(lambda host: _bwdev_script(host, 16)),
+        params={"kib": 16, "tight": 1},
+        hw_params={"kib": 256, "sync": 1, "tight": 1},
+        hw_factory=lambda: Host(lambda host: _bwdev_script(host, 256, sync=True)),
+        hw_steps=("As bw-dev (pc_host.py bw-dev), with the lean wait loop."),
+        post_check=_dev_post_check,
+        expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
+                  "bwdev.host_finished", "host.enumerated", "host.set_configuration",
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_ready_vendor", "host.bwdev_vendor_in", "host.bwdev_done",
+                  "bwdev.pool_intact"],
+        timeout_ms=120000,
+    ),
+    Scenario(
+        # Throughput investigation step 0 (R6): the speed the port negotiates.
+        name="hsprobe",
+        program="hsprobe",
+        factory=lambda: Host(_hsprobe_script),
+        params={"hs": 0},
+        hw_params={"hs": 0, "hold_ms": 15000},
+        hw_steps=("Investigation step 0 (R6), control run at full speed. Start the program unplugged; at 'REQ plug', plug the calculator into the PC and press [enter]. It holds the link for 15 s while the PC reads the speed; then press [enter] at the summary, unplug, and receive LHSPROBE."),
+        expected=["hsprobe.init", "hsprobe.configured"],
+    ),
+    Scenario(
+        name="hsprobe-hs",
+        program="hsprobe",
+        factory=lambda: Host(_hsprobe_script),
+        params={"hs": 1},
+        hw_params={"hs": 1, "hold_ms": 15000},
+        hw_steps=("Investigation step 0 (R6): force full speed cleared before the plug. As hsprobe. If the calculator hangs, reset it (the pin at the back)."),
+        expected=["hsprobe.init", "hsprobe.configured"],
+    ),
+    Scenario(
         # Phase 3c BW-dev: the calculator as the device. In CEmu the device
         # role is not bus-limited and the host sends a packet a millisecond:
         # this checks the protocol and the data; the speed is the hardware's
@@ -1220,7 +1283,7 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
-                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done",
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_ready_vendor", "host.bwdev_vendor_in", "host.bwdev_done",
                   "bwdev.pool_intact"],
         timeout_ms=120000,
     ),
@@ -1237,7 +1300,7 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         expected=["bwdev.init", "bwdev.configured", "bwdev.out_intact", "bwdev.in_sent",
                   "bwdev.host_finished", "host.enumerated", "host.set_configuration",
-                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_vendor_in", "host.bwdev_done",
+                  "host.bwdev_out", "host.bwdev_in", "host.bwdev_ready_vendor", "host.bwdev_vendor_in", "host.bwdev_done",
                   "bwdev.pool_intact"],
         timeout_ms=120000,
     ),
