@@ -3,7 +3,7 @@
 ==========================================================  =======  ==========
 Call                                                        Cycles   At 48 MHz
 ==========================================================  =======  ==========
-usb_Init()                                                  191,151  3,982.3 µs
+usb_Init()                                                  191,230  3,984.0 µs
 usb_Cleanup()                                               101,011  2,104.4 µs
 usb_HandleEvents() with nothing to do                       178      3.7 µs
 usb_PollTransfers() with nothing to do                      280      5.8 µs

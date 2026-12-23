@@ -97,7 +97,8 @@ Speed
 ^^^^^
 
 :code:`usb_speed_t` describes full and low speed only.
-In the device role the calculator always runs at full speed.
+In the device role the calculator always runs at full speed: :code:`usb_Init()` forces it, as the TI OS does.
+The hardware cannot do high speed: in a test with the force cleared, a PC's high-speed port could not enable the calculator at all, and it did not fall back to full speed.
 
 CPU speed
 ^^^^^^^^^
@@ -139,20 +140,26 @@ Real hardware can differ, mostly in the time a device takes to answer.
 .. include:: usbdrvce-perf.txt
 
 Throughput with the calculator as a device, measured on a TI-84 Plus CE (OS 5.8.1) plugged into a PC's full-speed port, with this library (December 2026).
-The PC sends (OUT) and reads (IN) bulk data in 4 KiB transfers on the calculator's side:
+The PC sends (OUT) and reads (IN) bulk data; the calculator queues 4 KiB transfers and waits for each in a loop that calls :code:`usb_HandleEvents()` and times every call:
 
-============================================================================  ========  ========
-What                                                                          OUT       IN
-============================================================================  ========  ========
-256 KiB each way, the PC queueing the whole stream                            261 KB/s  310 KB/s
-4 MiB each way                                                                260 KB/s  304 KB/s
-4 MiB each way, the program working between :code:`usb_HandleEvents()` calls  164 KB/s  180 KB/s
-320x240 frames, 8 bits a pixel (76,800 bytes each)                            4.2 fps   4.5 fps
-============================================================================  ========  ========
+=================================================================================  ========  ==========
+What                                                                               OUT       IN
+=================================================================================  ========  ==========
+256 KiB each way                                                                   588 KB/s  863 KB/s
+256 KiB each way, the loop only calling :code:`usb_HandleEvents()`                 593 KB/s  930 KB/s
+4 MiB each way                                                                     598 KB/s  874 KB/s
+4 MiB each way, the program working between :code:`usb_HandleEvents()` calls       559 KB/s  795 KB/s
+320x240 frames, 8 bits a pixel (76,800 bytes each)                                 12.1 fps  13.8 fps
+=================================================================================  ========  ==========
 
-In the device role the library moves one 64-byte packet per FIFO interrupt, from :code:`usb_HandleEvents()`, so the calculator sets the rate, not the PC: about a quarter of the bus.
-A program that does its own work between calls (about 0.16 ms each time) still does 41 to 50 % of the work it does when idle, and the stream runs at 60 to 65 % of the rate without it (third row).
-While streaming, call :code:`usb_HandleEvents()` at least every few hundred microseconds: in CEmu, 2.6 ms of work between calls broke a stream.
+The library is polled: it moves data only inside :code:`usb_HandleEvents()`.
+One call moves every packet that is ready, in both directions, and keeps going while the host keeps sending, but starts no new work about 1 ms after it began (an OUT chain already running ends within about 0.5 ms more), so the program gets the CPU back.
+Within a transfer, IN runs at the bus's rate (18 packets a frame on the PC tested) and OUT close to it; the gaps between 4 KiB transfers, where the program checks and refills its buffers, set the figures above.
+A program that does its own work between calls keeps most of the stream (91 to 94 % of the rate without it, fourth row), but gets only 6 to 10 % of the work it does when idle: while data flows, each call takes up to about 1 ms.
+A program that needs more of the CPU while streaming can call less often; the rate then drops with the calls.
+Any time between calls stops the stream for that long: in CEmu, 2.6 ms of work between calls broke a stream.
+
+Two endpoints or fewer in a configuration get two-block FIFOs, which let the controller take the next packet while the library moves the last one; configurations with more endpoints get one block each (see :code:`USB_HOST_CONFIGURE_EVENT`). The figures above are for two endpoints.
 
 Testing
 -------
