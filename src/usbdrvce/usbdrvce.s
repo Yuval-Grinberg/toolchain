@@ -5175,13 +5175,23 @@ _HandleDevInt:
 	jp	_DispatchEvent
 
 _HandleDevCxInt:
+	; B28: command abort first.  On hardware, the setup after a request
+	; that was answered with STALL and got no FIN (no data stage, B21)
+	; comes with command abort for that request.  Acknowledged after the
+	; new setup had been answered (its reply DMA and FIN), it killed the
+	; control endpoint: no CX interrupt came again.  The abort is for the
+	; old request, so acknowledge it before the setup is handled.
 	ld	l, ti.usbCxIsr-0x100
-.irp type, Setup, In, Out, End, Err, Abort
+	bit	ti.bUsbIntCxAbort, (hl)
+	call	nz, _HandleCxAbortInt
+	ret	nz
+	ld	hl, ti.mpUsbCxIsr	; the event handler may have changed hl
+.irp type, Setup, In, Out, End, Err
 	bit	ti.bUsbIntCx\type\(), (hl)
 	call	nz, _HandleCx\type\()Int
 	ret	nz
 .endr
-	ld	l, ti.usbGisr-0x100
+	ld	hl, ti.mpUsbGisr	; as above, after an error event
 	ld	(hl), ti.bmUsbDevIntCx
 	ld	a, USB_DEVICE_CONTROL_INTERRUPT
 	jp	_DispatchEvent
