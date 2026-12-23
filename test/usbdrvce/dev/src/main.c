@@ -121,7 +121,15 @@ static bool echo(usb_endpoint_t out, usb_endpoint_t in, unsigned index) {
     size_t received = 0, sent = 0;
     usb_error_t error = bulk(out, buffer, sizeof(buffer), &received);
     if (error != USB_SUCCESS) {
-        NOTE("echo %u: receive -> %d", index, error);
+        /* Transfer status bits, then the controller's FIFO state: RX status
+         * and mask (0xE20148/138), OUT endpoint 2 (0xE20185, bit 3 stall),
+         * FIFO 0-2 CSR byte counts. */
+        NOTE("echo %u: receive -> %d (status %02X, %u bytes; rx %02X/%02X ep2 %02X csr %03X %03X %03X)",
+             index, error, (unsigned)bulk_status, (unsigned)bulk_length,
+             *(volatile uint8_t *)0xE20148, *(volatile uint8_t *)0xE20138,
+             *(volatile uint8_t *)0xE20185,
+             *(volatile uint16_t *)0xE201B0 & 0x7FF, *(volatile uint16_t *)0xE201B4 & 0x7FF,
+             *(volatile uint16_t *)0xE201B8 & 0x7FF);
         return false;
     }
     error = bulk(in, buffer, received, &sent);
@@ -177,6 +185,38 @@ static void halt_and_clear(usb_endpoint_t out, usb_endpoint_t in) {
 
 }
 
+#ifdef USBTEST_CXTRACE
+/* Control-endpoint trace of a test build of the library (6-byte records:
+ * code, CX ISR, CX FIFO, extra, Timer 2 bits 8-23); its pointers are at
+ * the top of the library's USB area. */
+#define CXTRACE_POS ((uint8_t **)0xD177B1)
+#define CXTRACE_END ((uint8_t **)0xD177B4)
+static uint8_t cxtrace[6 * 150];
+
+static void cxtrace_dump(void) {
+    static const char hex[] = "0123456789ABCDEF";
+    char line[10 * 13 + 1];
+    uint8_t *end = *CXTRACE_POS;
+    uint8_t *p = cxtrace;
+    unsigned n = 0;
+    *CXTRACE_END = NULL;  /* stop recording */
+    while (p < end) {
+        char *o = line;
+        unsigned k, i;
+        for (k = 0; k < 10 && p < end; k++, p += 6) {
+            for (i = 0; i < 6; i++) {
+                *o++ = hex[p[i] >> 4];
+                *o++ = hex[p[i] & 15];
+            }
+            *o++ = ' ';
+        }
+        *o = 0;
+        NOTE("T%u %s", n, line);
+        n += k;
+    }
+}
+#endif
+
 int main(void) {
     usb_endpoint_t out, in;
     usb_device_t host;
@@ -191,6 +231,10 @@ int main(void) {
     NOTE("start (%u endpoints)", eps);
     error = usb_Init(handler, NULL, &standard, USB_DEFAULT_INIT_FLAGS);
     CHECK("dev.init", error == USB_SUCCESS, "usb_Init -> %d", error);
+#ifdef USBTEST_CXTRACE
+    *CXTRACE_END = cxtrace + sizeof(cxtrace);
+    *CXTRACE_POS = cxtrace;
+#endif
     REQUEST("plug");
     usbtest_wait(&configured, 5000);
     CHECK("dev.configured", configured, "no HOST_CONFIGURE event (%u setups)", setups);
@@ -241,6 +285,24 @@ int main(void) {
     }
 
     usbtest_wait(&vendor_out_done, 3000);
+    if (!vendor_out_done) {
+        /* The controller as it stands when the host's requests stop
+         * arriving: device control/address/test (0xE20100-108), PHY test
+         * (114), CX FIFO (120), group/CX/RX/TX/device masks and status
+         * (130-14F), OTG and global status (80, C0), endpoint and FIFO maps
+         * and FIFO config (1A0-1AF), DMA FIFO and control (1C0, 1C8). */
+        const volatile uint8_t *r = (const volatile uint8_t *)0xE20000;
+        NOTE("regs dc %02X da %02X dt %02X phy %02X cx %02X otg %02X%02X isr %02X",
+             r[0x100], r[0x104], r[0x108], r[0x114], r[0x120], r[0x82], r[0x81], r[0xC0]);
+        NOTE("regs gimr %02X cximr %02X rximr %02X tximr %02X devimr %02X",
+             r[0x130], r[0x134], r[0x138], r[0x13A], r[0x13C]);
+        NOTE("regs gisr %02X cxisr %02X rxisr %02X txisr %02X devisr %02X",
+             r[0x140], r[0x144], r[0x148], r[0x14A], r[0x14C]);
+        NOTE("regs ep %02X %02X %02X %02X fifo %02X %02X %02X %02X cfg %02X %02X %02X %02X dma %02X %02X",
+             r[0x1A0], r[0x1A1], r[0x1A2], r[0x1A3], r[0x1A8], r[0x1A9], r[0x1AA], r[0x1AB],
+             r[0x1AC], r[0x1AD], r[0x1AE], r[0x1AF], r[0x1C0], r[0x1C8]);
+        NOTE("regs setups %u", (unsigned)setups);
+    }
     CHECK("dev.vendor_out_data", vendor_out_done && !memcmp(vendor_out, "\1\2\3\4", 4),
           "%02X %02X %02X %02X", vendor_out[0], vendor_out[1], vendor_out[2], vendor_out[3]);
 
@@ -251,6 +313,9 @@ int main(void) {
         ok++;
     }
     NOTE("B21: CX ISR at the no-data probe %02X", (unsigned)probe_cx_isr);
+#ifdef USBTEST_CXTRACE
+    cxtrace_dump();
+#endif
     CHECK("dev.bulk_echo", ok == ECHOES, "%u of %u echoes", ok, ECHOES);
 
 done:

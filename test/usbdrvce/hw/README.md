@@ -131,6 +131,26 @@ number.
 answers as the library does in CEmu, and each scenario must give CEmu's
 verdicts.
 
+### When the control endpoint stops answering
+
+The dev program has two diagnostics for a link that stops answering:
+
+- **Register dump.** When the host's vendor OUT request never arrives, it
+  notes the controller's state (`NOTE regs ...`): device control and
+  address, CX FIFO, the interrupt masks and status, the FIFO maps and
+  config, and DMA. A failed echo receive notes the RX status, OUT endpoint 2
+  and the FIFO byte counts.
+- **CX trace.** `hw/add_cxtrace.py IN.s OUT.s` adds a control-endpoint trace
+  to a copy of `usbdrvce.s`. Build that library, and build dev with
+  `USBTEST_FLAGS="-DUSBTEST_HW -DUSBTEST_LOG=LDEV -DUSBTEST_CXTRACE"` (its own
+  OBJDIR/BINDIR). The log then ends with `NOTE T...` records: code, CX ISR,
+  CX FIFO register, an extra byte, timer. The script lists the codes. The
+  hooks add cycles, so a timing race can move: B28 failed in both traced
+  builds, including one that passed untraced.
+
+Hardware builds of the test programs need the hardware flags (about 14 KB).
+A plain `make` (about 2.3 KB, the CEmu build) froze the calculator.
+
 ## Linux only: no TI Connect, no usbipd
 
 With the calculator attached to a Linux machine (also a container: a
