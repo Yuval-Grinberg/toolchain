@@ -19,7 +19,6 @@ Because of these limitations, future library versions may create backward-incomp
 .. tip::
 
     Be sure to look at the provided examples for guidance on how to use this library correctly.
-    Hopefully in the future this page will include more documentation as the library becomes more complete.
 
 .. contents:: :local:
    :depth: 3

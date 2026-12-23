@@ -22,8 +22,9 @@ USB peers. They are the runtime source of truth for the library's behaviour.
 
 ## Requirements
 
-* CEmu's headless runner with the bridge backend, built with debug console
-  output:
+* CEmu's headless runner from the `usb-bandwidth` branch of the CEmu fork: it
+  has the bridge backend and holds the bus to its bandwidth, which the
+  bandwidth checks need. Build it with debug console output:
   `make -C tests/autotester cemu-headless DEBUG_SUPPORT=1 CPPFLAGS=-DDEBUG_CONSOLE_SUPPORT`
 * A TI-84 Plus CE ROM.
 * Python 3.8 or later.
@@ -34,8 +35,8 @@ USB peers. They are the runtime source of truth for the library's behaviour.
 
 ```sh
 export AUTOTESTER_ROM=/path/to/rom
-./run_usb_tests.py --cemu /path/to/cemu-headless --build          # everything
-./run_usb_tests.py --cemu /path/to/cemu-headless -k enum -v --trace  # one scenario, verbose
+python3 run_usb_tests.py --cemu /path/to/cemu-headless --build          # everything
+python3 run_usb_tests.py --cemu /path/to/cemu-headless -k enum -v --trace  # one scenario, verbose
 python3 -m unittest discover -s harness/tests                        # harness unit tests
 ```
 
@@ -117,7 +118,7 @@ baseline. After changing it, run `./perf_doc.py` to regenerate
 `docs/libraries/usbdrvce-perf.txt`; `./perf_doc.py --check` fails while that
 file is out of date.
 
-`./doc_samples.py` compiles the code samples of the documentation with
+`python3 doc_samples.py` compiles the code samples of the documentation with
 `ez80-clang -fsyntax-only -Wall -Wextra -Werror` against this tree's
 headers: the Doxygen `\code` blocks of `usbdrvce.h`, `msddrvce.h` and
 `srldrvce.h`, and the C code blocks of their rst pages. A sample with an
@@ -129,7 +130,7 @@ The `timing` scenario checks the harness itself. To see a regression
 caught:
 
 ```sh
-./run_usb_tests.py --cemu ... -k timing --perf --param slowdown_cycles=48000
+python3 run_usb_tests.py --cemu ... -k timing --perf --param slowdown_cycles=48000
 ```
 
 That run must fail on `timing/work` alone.

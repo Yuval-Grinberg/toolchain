@@ -16,9 +16,9 @@ of the debug console, and reads parameters from the AppVar **UTPARAM**
   type=...`. The calculator ID is not logged, nor the flash wait states:
   their port reads 0 from a program on hardware.
 
-The calculator is not driven from this machine. You send the files with TI
-Connect CE or tilp, and start the programs from Cesium (OS 5.5 and later
-need arTIfiCE).
+You start the programs on the calculator yourself, from Cesium (OS 5.5 and
+later need arTIfiCE). Send the files with TI Connect CE or tilp, or with
+`hw/tilink.c` on Linux (see "Linux only" below).
 
 ## Steps
 
