@@ -317,6 +317,13 @@ class Host(Peer):
         status, _ = yield from self.control(0x00, 0x09, value, 0, 0)
         return status
 
+    def select_configuration(self, value: int):
+        """set_configuration, also after transfers in another configuration
+        (hw/physical_host.py must let go of the interface first)."""
+        status = yield from self.set_configuration(value)
+        self.in_queue.clear()  # packets of the old configuration
+        return status
+
     def enumerate(self, address: int = 1):
         """Reset, read the device descriptor, address and configure the device.
 

@@ -9,7 +9,7 @@ its "REQ plug" prompt. This waits for the first USB device that appears,
 runs the scenario's host script (the same one as in CEmu) against it, and
 writes <scenario>-host.json next to the UTLOG for `run_hw_tests.py report`.
 
-Scenarios: dev, dev-halt, dev-3ep, dev-halt-3ep, srl-device, os-device, bw-dev, bw-dev-burst, bw-dev-4m,
+Scenarios: dev, dev-halt, dev-3ep, dev-halt-3ep, epnum, epnum-high, srl-device, os-device, bw-dev, bw-dev-burst, bw-dev-4m,
 bw-dev-4m-work, frames, frames-work (dev-dma injects DMA faults
 that only CEmu can produce).
 """
@@ -27,7 +27,7 @@ sys.path[:0] = [HERE, TESTS, os.path.join(TESTS, "harness")]
 import scenarios  # noqa: E402
 from physical_host import PhysicalHost, usb  # noqa: E402
 
-HW_DEV = ("dev", "dev-halt", "dev-3ep", "dev-halt-3ep", "srl-device", "os-device", "bw-dev", "bw-dev-burst",
+HW_DEV = ("dev", "dev-halt", "dev-3ep", "dev-halt-3ep", "epnum", "epnum-high", "srl-device", "os-device", "bw-dev", "bw-dev-burst",
           "bw-dev-4m", "bw-dev-4m-work", "frames", "frames-work",
           "bw-dev-sync")
 
@@ -37,6 +37,7 @@ HW_DEV = ("dev", "dev-halt", "dev-3ep", "dev-halt-3ep", "srl-device", "os-device
 TEST_DEVICE = (0x1234, 0xDE0C)
 DEVICE_IDS = {"dev": {TEST_DEVICE}, "dev-halt": {TEST_DEVICE}, "os-device": {TEST_DEVICE},
               "dev-3ep": {TEST_DEVICE}, "dev-halt-3ep": {TEST_DEVICE},
+              "epnum": {TEST_DEVICE}, "epnum-high": {TEST_DEVICE},
               "bw-dev": {TEST_DEVICE},
               "bw-dev-burst": {TEST_DEVICE},
               "bw-dev-4m": {TEST_DEVICE},
@@ -78,7 +79,8 @@ def main() -> int:
     with open(path, "w") as f:
         json.dump(out, f, indent=1)
     for test, (ok, detail) in sorted(results.items()):
-        print(f"  {'PASS' if ok else 'FAIL':<5} {test}" + ("" if ok else f"  -- {detail}"))
+        show = not ok or test.endswith("_notes")
+        print(f"  {'PASS' if ok else 'FAIL':<5} {test}" + (f"  -- {detail}" if show else ""))
     if host.error:
         print(f"  ERROR {host.error}")
     print(f"wrote {path}; now finish the program and receive its UTLOG")

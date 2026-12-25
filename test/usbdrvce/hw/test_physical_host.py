@@ -126,6 +126,47 @@ class FakeCalculator:
         return self.queue.pop(0)
 
 
+class FakeEpnum(FakeCalculator):
+    """The epnum program: every configuration behaves as documented (B27).
+    Like Linux, refuses SET_CONFIGURATION while an interface is claimed."""
+
+    def __init__(self):
+        super().__init__()
+        import scenarios
+        self.cases, self.claimed, self.announced = scenarios.EPNUM_LOW, False, 0
+
+    def _device_descriptor(self):
+        return super()._device_descriptor()[:17] + bytes([len(self.cases)])
+
+    def set_configuration(self, value):
+        if self.claimed:
+            raise USBError("Resource busy", errno_=errno.EBUSY)
+        self.configured = value if value == self.announced else 0  # B29
+
+    def ctrl_transfer(self, bm, req, value, index, data_or_length=None, timeout=None):
+        if (bm, req) == (0xC0, 0x03):
+            self.announced = value or self.announced
+            return bytes([self.configured, 1])
+        return super().ctrl_transfer(bm, req, value, index, data_or_length, timeout)
+
+    def _transfer(self, address):
+        self.claimed = True
+        for a, mps, works in self.cases[self.configured - 1][1]:
+            if a == address and works is not False:
+                return bytes([address]) * mps
+        raise USBTimeoutError("Operation timed out", errno_=errno.ETIMEDOUT)
+
+    def write(self, ep, data, timeout=None):
+        return len(self._transfer(ep))
+
+    def read(self, ep, size, timeout=None):
+        return self._transfer(ep)
+
+
+def _dispose(calc):
+    calc.claimed = False
+
+
 def install_fake(calc):
     core = types.ModuleType("usb.core")
     core.USBError, core.USBTimeoutError = USBError, USBTimeoutError
@@ -133,6 +174,7 @@ def install_fake(calc):
     core.find = lambda find_all=False: list(present)
     pkg = types.ModuleType("usb")
     pkg.core, pkg.util = core, types.ModuleType("usb.util")
+    pkg.util.dispose_resources = _dispose
     sys.modules.update({"usb": pkg, "usb.core": core, "usb.util": pkg.util})
     return present
 
@@ -182,6 +224,10 @@ def main() -> int:
     expect("dev-halt", halt, {"host.enumerated": True, "host.set_configuration": True,
                               "host.halted_out_stalls": True, "host.clear_halt": True,
                               "host.bulk_after_clear_halt": True})
+
+    import scenarios
+    expect("epnum", run("epnum", FakeEpnum()),
+           {t: True for t in scenarios._epnum_expected(scenarios.EPNUM_LOW) if t.startswith("host.")})
 
     srl_calc = FakeCalculator(cdc=True)
     srl = run("srl-device", srl_calc)

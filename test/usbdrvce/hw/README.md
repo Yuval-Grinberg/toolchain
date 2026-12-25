@@ -106,7 +106,7 @@ PC's (`*-host.json`) are the bus-side rates.
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `os-device`, `bw-dev`,
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `epnum`, `epnum-high`, `os-device`, `bw-dev`,
      `bw-dev-burst`, `bw-dev-tight`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`,
      `frames-work`, `hsprobe`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
@@ -130,6 +130,30 @@ number.
 `hw/test_physical_host.py` checks the adapter offline. A fake pyusb device
 answers as the library does in CEmu, and each scenario must give CEmu's
 verdicts.
+
+### epnum, epnum-high: unsupported endpoint numbers (B27)
+
+These confirm "Device role endpoint numbers" in `docs/libraries/usbdrvce.rst`:
+what happens when the calculator's descriptors use endpoints 5 to 15. A PASS
+means "as documented", not "works". Plug in once; `pc_host.py` then selects
+one configuration per case, tries every endpoint, and returns to a supported
+configuration (`base`) after each. Endpoints that must not work take 1 s each.
+
+| Test | If it fails on the calculator |
+|---|---|
+| `epnum.<case>_accepted` | the library reported an error after all |
+| `epnum.<case>_registers` | the controller's registers do not hold what the page says; the `epmap` and `out` notes show them |
+| `epnum.<case>_transfers` | an endpoint listed as dead completed a transfer, or one listed as working did not (note: completed/cancelled/failed per endpoint) |
+| `epnum.<case>_own_packets` | a packet for one endpoint arrived on another: the page does not say so yet |
+| `host.<case>` | as `_transfers`, seen from the PC |
+| `host.base_after_<case>` | the damage outlives a new SET_CONFIGURATION: the page does not say so yet |
+
+What the library's code does not settle is only noted, not tested: see
+`host.epnum_notes` and the program's notes for OUT 1 after its maximum packet
+size was overwritten (`in9`, `two_in9`), and for IN 9 as one of two endpoints.
+`epnum-high` overwrites the controller's FIFO registers, so run it last, with
+nothing unsaved in RAM. If the calculator hangs, the screen names the case.
+Both write LEPNUM: fetch it after each scenario.
 
 ### When the control endpoint stops answering
 

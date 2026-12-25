@@ -249,6 +249,15 @@ class PhysicalHost:
         status, _ = yield from self.control(0x00, 0x09, value, 0, 0)
         return status
 
+    def select_configuration(self, value: int):
+        # The kernel refuses SET_CONFIGURATION while an interface is claimed,
+        # which pyusb does at the first bulk transfer.
+        usb.util.dispose_resources(self.dev)
+        try:
+            return (yield from self.set_configuration(value))
+        except usb.core.USBError as e:
+            return _status(e)
+
     def enumerate(self, address: int = 1):
         """The descriptors the kernel read: (device, configuration)."""
         status, device = yield from self.get_descriptor(1, length=18)

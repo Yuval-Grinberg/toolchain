@@ -322,7 +322,7 @@ def run_scenario(sc, program: str, args, state: str, workdir: str, metrics_out=N
                 f.write("\n".join(ctx.server.trace))
         ctx.close()
         h.close()
-    results = apply_expectations(sc, seen, results, sc.xfail)
+    results = apply_expectations(sc, seen, results, {**sc.xfail, **sc.cemu_xfail})
     if metrics_out is not None:
         metrics_out.extend(ctx.metrics)
     if args.verbose:

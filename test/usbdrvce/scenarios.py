@@ -49,6 +49,9 @@ class Scenario:
     # Phase 7: expected failures on real hardware only, each with a reason
     # (hw/run_hw_tests.py merges it with xfail).
     hw_xfail: Dict[str, str] = field(default_factory=dict)
+    # Expected failures in CEmu only: what its model does, and hardware may not
+    # (run_usb_tests.py merges it with xfail; the hardware report ignores it).
+    cemu_xfail: Dict[str, str] = field(default_factory=dict)
     # What a person does for this scenario on a calculator: equipment and
     # how to answer its prompts (hw/run_hw_tests.py prepare, CHECKLIST.md).
     hw_steps: str = ""
@@ -521,6 +524,104 @@ def _os_device_script(host):
                             host.results.get("enumerate"))
     status = yield from host.set_configuration(1)
     r["host.set_configuration"] = (status == TransferStatus.COMPLETED, status)
+
+
+# epnum: the configurations of epnum/src/main.c, in the same order, as
+# (name, [(endpoint address, max packet, works)]).  works None: not predicted
+# by the library's code, so only shown (host.epnum_notes).
+_EPNUM_BASE = ("base", [(0x81, 64, True), (0x02, 64, True), (0x83, 8, True)])
+EPNUM_LOW = [
+    _EPNUM_BASE,
+    ("ep5_ep6", [(0x81, 64, True), (0x02, 64, True), (0x85, 64, False), (0x06, 64, False)]),
+    ("ep7_ep8", [(0x83, 64, True), (0x04, 64, True), (0x87, 64, False), (0x08, 64, False)]),
+    ("type_after", [(0x81, 64, None), (0x02, 64, True), (0x85, 64, False)]),
+    ("type_before", [(0x85, 64, False), (0x02, 64, True), (0x81, 64, True)]),
+    ("two_7_8", [(0x08, 64, True), (0x87, 64, True)]),
+    ("two_5_6", [(0x06, 64, True), (0x85, 64, True)]),
+]
+EPNUM_HIGH = [
+    _EPNUM_BASE,
+    ("in9", [(0x01, 64, None), (0x82, 64, True), (0x89, 8, False)]),
+    ("out11", [(0x81, 64, False), (0x02, 64, False), (0x0B, 64, False)]),
+    ("two_in9", [(0x01, 64, None), (0x89, 8, None)]),
+    ("in9_to_15", [(0x01, 64, None), (0x82, 64, None)] + [(0x80 | n, 8, False) for n in range(9, 16)]),
+    ("out9_to_15", [(0x81, 64, False), (0x02, 64, False)] + [(n, 64, False) for n in range(9, 16)]),
+]
+
+
+def _epnum_script(host, cases):
+    """Host side of T-epnum (B27): select each configuration, try every
+    endpoint, and return to the first one (supported numbers only) after each,
+    to see whether the damage lasts."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None and
+                            device[17] == len(cases), host.results.get("enumerate"))
+
+    def ready(value, timeout_ms):
+        deadline = host.ms + timeout_ms
+        while host.ms < deadline:
+            status, data = yield from host.control(0xC0, 0x03, 0, 0, 2)
+            if status == done and data == bytes([value, 1]):
+                return True
+            yield from host.sleep(50)
+        return False
+
+    def attempt(address, mps):
+        """One packet: "ok", or what happened instead."""
+        if address & 0x80:
+            status, data = yield from host.bulk_in(address & 0x7F, mps, timeout_ms=200)
+            if status == done and data == bytes([address]) * mps:
+                return "ok"
+            return f"{status} {len(data or b'')} bytes" + (f" from {data[0]:02X}" if data else "")
+        status = yield from host.bulk_out(address, bytes([address]) * mps, timeout_ms=200)
+        return "ok" if status == done else str(status)
+
+    def run_case(value, timeout_ms=10000):
+        """(configured, {address: outcomes}).  The endpoints that should work
+        go again after the others, which must not have disturbed them."""
+        eps = cases[value - 1][1]
+        yield from host.control(0xC0, 0x03, value, 0, 2)  # B29: announce it first
+        yield from host.sleep(10)  # CEmu can lose a SETUP right behind another request
+        status = yield from host.select_configuration(value)
+        if status != done or not (yield from ready(value, timeout_ms)):
+            return False, {}
+        outcomes = {}
+        host.min_timeout_ms = 1000  # a real host: do not wait 30 s for the dead ones
+        for again in (False, True):
+            for address, mps, works in sorted(eps, key=lambda ep: ep[2] is False):
+                if not again or works is not False:
+                    outcomes.setdefault(address, []).append((yield from attempt(address, mps)))
+        host.min_timeout_ms = 5000
+        return True, outcomes
+
+    notes = {}
+    # The first time, a person may still have to press [enter].
+    order = [1] + [v for n in range(2, len(cases) + 1) for v in (n, 1)]
+    previous = None
+    for value in order:
+        name, eps = cases[value - 1]
+        configured, outcomes = yield from run_case(value, 10000 if previous else 120000)
+        text = " ".join(f"{a:02X}:{'/'.join(o)}" for a, o in outcomes.items())
+        test = f"host.base_after_{previous}" if value == 1 and previous else f"host.{name}"
+        good = configured and all(
+            works is None or all((o == "ok") == works for o in outcomes[address])
+            for address, _, works in eps)
+        r[test] = (good, text if configured else "not configured, or the program did not answer")
+        if any(works is None for _, _, works in eps):
+            notes[name] = text
+        previous = name
+    r["host.epnum_notes"] = (True, notes)
+    yield from host.control(0xC0, 0x03, 0xFF, 0, 2)
+
+
+def _epnum_expected(cases):
+    names = [name for name, _ in cases]
+    return (["epnum.init", "epnum.all_cases_ran", "host.enumerated"] +
+            [f"epnum.{n}_{what}" for n in names
+             for what in ("accepted", "registers", "transfers", "own_packets")] +
+            [f"host.{n}" for n in names] + [f"host.base_after_{n}" for n in names[1:]])
 
 
 def _dev_post_check(ctx):
@@ -1603,6 +1704,37 @@ ALL: List[Scenario] = [
         params={"halt": 1, "eps": 3},
         timeout_ms=15000,
         hw_steps=("As for dev-halt, with `sudo python3 pc/hw/pc_host.py dev-halt-3ep --out output`: dev-halt-3ep-host.json, dev-halt-3ep-UTLOG.8xv."),
+    ),
+    Scenario(
+        # B27: endpoint numbers 5-8 in the calculator's descriptors behave as
+        # documented (a PASS does not mean that they work).
+        name="epnum",
+        program="epnum",
+        factory=lambda: Host(lambda host: _epnum_script(host, EPNUM_LOW)),
+        expected=_epnum_expected(EPNUM_LOW),
+        post_check=_dev_post_check,
+        params={"high": 0},
+        cemu_xfail={
+            "host.ep7_ep8": "B27: the packet sent to endpoint 6 waited in FIFO 3 (CEmu's reset value of "
+                            "the endpoint map) and endpoint 4 gets its status in the next configuration",
+        },
+        timeout_ms=60000,
+        hw_steps=("As for dev, with `pc_host.py epnum --out output`: epnum-host.json, epnum-UTLOG.8xv. Plug in once; the PC does the rest in about a minute."),
+    ),
+    Scenario(
+        # B27: numbers 9-15, which overwrite FIFO registers. Last in a batch.
+        name="epnum-high",
+        program="epnum",
+        factory=lambda: Host(lambda host: _epnum_script(host, EPNUM_HIGH)),
+        expected=_epnum_expected(EPNUM_HIGH),
+        post_check=_dev_post_check,
+        params={"high": 1},
+        cemu_xfail={
+            f"host.base_after_{name}": "B27: in CEmu the damage outlives SET_CONFIGURATION"
+            for name in ("out11", "two_in9", "out9_to_15")
+        },
+        timeout_ms=60000,
+        hw_steps=("As for epnum, with `pc_host.py epnum-high --out output`: epnum-high-host.json, epnum-high-UTLOG.8xv. It makes the library write to the wrong USB registers on purpose: run it last, and archive or back up what is in RAM first. If the calculator hangs, the screen shows the case; reset it."),
     ),
     Scenario(
         name="hub",
