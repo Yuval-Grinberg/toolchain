@@ -538,18 +538,20 @@ EPNUM_LOW = [
     ("ep5_ep6", [(0x81, 64, True), (0x02, 64, True), (0x85, 64, False), (0x06, 64, LOST)]),
     ("ep7_ep8", [(0x83, 64, True), (0x04, 64, True), (0x87, 64, False), (0x08, 64, LOST)]),
     ("in4_in7", [(0x84, 64, True), (0x02, 64, True), (0x87, 64, 0x84)]),
-    ("type_after", [(0x81, 64, None), (0x02, 64, True), (0x85, 64, False)]),
+    ("type_after", [(0x81, 64, True), (0x02, 64, True), (0x85, 64, False)]),
     ("type_before", [(0x85, 64, False), (0x02, 64, True), (0x81, 64, True)]),
     ("two_7_8", [(0x08, 64, True), (0x87, 64, True)]),
     ("two_5_6", [(0x06, 64, True), (0x85, 64, True)]),
 ]
 EPNUM_HIGH = [
     _EPNUM_BASE,
-    ("in9", [(0x01, 64, None), (0x82, 64, True), (0x89, 8, False)]),
-    ("out11", [(0x81, 64, False), (0x02, 64, False), (0x0B, 64, False)]),
-    ("two_in9", [(0x01, 64, None), (0x89, 8, None)]),
-    ("in9_to_15", [(0x01, 64, None), (0x82, 64, None)] + [(0x80 | n, 8, False) for n in range(9, 16)]),
-    ("out9_to_15", [(0x81, 64, False), (0x02, 64, False)] + [(n, 64, False) for n in range(9, 16)]),
+    ("in9", [(0x01, 64, True), (0x82, 64, True), (0x89, 8, False)]),
+    ("out11", [(0x81, 64, False), (0x02, 64, LOST), (0x0B, 64, False)]),
+    ("two_in9", [(0x01, 64, LOST), (0x89, 8, False)]),
+    ("in9_to_12", [(0x01, 64, None), (0x82, 64, None)] + [(0x80 | n, 8, False) for n in range(9, 13)]),
+    ("in13_to_15", [(0x01, 64, None), (0x82, 64, None)] + [(0x80 | n, 8, False) for n in range(13, 16)]),
+    ("out9_to_12", [(0x81, 64, False), (0x02, 64, None)] + [(n, 64, False) for n in range(9, 13)]),
+    ("out13_to_15", [(0x81, 64, None), (0x02, 64, None)] + [(n, 64, False) for n in range(13, 16)]),
 ]
 
 
@@ -1744,7 +1746,9 @@ ALL: List[Scenario] = [
         params={"high": 1},
         cemu_xfail={
             f"host.base_after_{name}": "B27: in CEmu the damage outlives SET_CONFIGURATION"
-            for name in ("out11", "two_in9", "out9_to_15")
+            for name in ("out11", "two_in9", "out9_to_12", "out13_to_15")
+        } | {
+            "epnum.two_in9_transfers": "B27: CEmu fails a DMA to an endpoint above 8",
         },
         timeout_ms=60000,
         hw_steps=("As for epnum, with `pc_host.py epnum-high --out output`: epnum-high-host.json, epnum-high-UTLOG.8xv. It makes the library write to the wrong USB registers on purpose: run it last, and archive or back up what is in RAM first. If the calculator hangs, the screen shows the case; reset it."),

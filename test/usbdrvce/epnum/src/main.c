@@ -56,7 +56,7 @@ static const struct test_case low_cases[] = {
     /* Reads of IN 7 take endpoint 4's packets (seen by the host). */
     { "in4_in7", 3, { { IN(4), BULK, 64, WORKS }, { OUT(2), BULK, 64, WORKS }, { IN(7), BULK, 64, DEAD } } },
     /* Endpoint 5 sets the type of endpoint 1's FIFO, unless 1 comes later. */
-    { "type_after", 3, { { IN(1), INTR, 64, UNKNOWN }, { OUT(2), BULK, 64, WORKS }, { IN(5), BULK, 64, DEAD } } },
+    { "type_after", 3, { { IN(1), INTR, 64, WORKS }, { OUT(2), BULK, 64, WORKS }, { IN(5), BULK, 64, DEAD } } },
     { "type_before", 3, { { IN(5), BULK, 64, DEAD }, { OUT(2), BULK, 64, WORKS }, { IN(1), INTR, 64, WORKS } } },
     /* Two endpoints: FIFOs go by descriptor order.  7 and 8 first: the library
      * leaves the endpoint maps of 5 to 8 behind, and CEmu takes a FIFO's
@@ -66,17 +66,22 @@ static const struct test_case low_cases[] = {
 };
 static const struct test_case high_cases[] = {
     { "base", 3, { { IN(1), BULK, 64, WORKS }, { OUT(2), BULK, 64, WORKS }, { IN(3), INTR, 8, WORKS } } },
-    { "in9", 3, { { OUT(1), BULK, 64, UNKNOWN }, { IN(2), BULK, 64, WORKS }, { IN(9), BULK, 8, DEAD } } },
+    { "in9", 3, { { OUT(1), BULK, 64, WORKS }, { IN(2), BULK, 64, WORKS }, { IN(9), BULK, 8, DEAD } } },
     { "out11", 3, { { IN(1), BULK, 64, DEAD }, { OUT(2), BULK, 64, DEAD }, { OUT(11), BULK, 64, DEAD } } },
-    { "two_in9", 2, { { OUT(1), BULK, 64, UNKNOWN }, { IN(9), BULK, 8, UNKNOWN } } },
-    { "in9_to_15", 9, { { OUT(1), BULK, 64, UNKNOWN }, { IN(2), BULK, 64, UNKNOWN },
+    /* IN 9 has a FIFO here: its transfers complete, but the host gets nothing. */
+    { "two_in9", 2, { { OUT(1), BULK, 64, DEAD }, { IN(9), BULK, 8, WORKS } } },
+    /* At most 6 endpoints: on the calculator, the library sends only the first
+     * 64 bytes of a longer configuration descriptor (B30). */
+    { "in9_to_12", 6, { { OUT(1), BULK, 64, UNKNOWN }, { IN(2), BULK, 64, UNKNOWN },
                         { IN(9), BULK, 8, DEAD }, { IN(10), BULK, 8, DEAD }, { IN(11), BULK, 8, DEAD },
-                        { IN(12), BULK, 8, DEAD }, { IN(13), BULK, 8, DEAD }, { IN(14), BULK, 8, DEAD },
-                        { IN(15), BULK, 8, DEAD } } },
-    { "out9_to_15", 9, { { IN(1), BULK, 64, DEAD }, { OUT(2), BULK, 64, DEAD },
+                        { IN(12), BULK, 8, DEAD } } },
+    { "in13_to_15", 5, { { OUT(1), BULK, 64, UNKNOWN }, { IN(2), BULK, 64, UNKNOWN },
+                         { IN(13), BULK, 8, DEAD }, { IN(14), BULK, 8, DEAD }, { IN(15), BULK, 8, DEAD } } },
+    { "out9_to_12", 6, { { IN(1), BULK, 64, DEAD }, { OUT(2), BULK, 64, DEAD },
                          { OUT(9), BULK, 64, DEAD }, { OUT(10), BULK, 64, DEAD }, { OUT(11), BULK, 64, DEAD },
-                         { OUT(12), BULK, 64, DEAD }, { OUT(13), BULK, 64, DEAD }, { OUT(14), BULK, 64, DEAD },
-                         { OUT(15), BULK, 64, DEAD } } },
+                         { OUT(12), BULK, 64, DEAD } } },
+    { "out13_to_15", 5, { { IN(1), BULK, 64, UNKNOWN }, { OUT(2), BULK, 64, UNKNOWN },
+                          { OUT(13), BULK, 64, DEAD }, { OUT(14), BULK, 64, DEAD }, { OUT(15), BULK, 64, DEAD } } },
 };
 #define MAX_CASES 8
 
@@ -168,7 +173,7 @@ static struct slot {
     uint8_t address, mps;
     volatile bool idle;
     uint8_t completed, cancelled, failed, foreign;
-    uint8_t last_foreign, last_failure;
+    uint8_t last_foreign, last_failure, last_length;
     uint8_t buffer[64];
 } slots[MAX_EPS];
 
@@ -178,6 +183,7 @@ static usb_error_t transfer_done(usb_endpoint_t endpoint, usb_transfer_status_t 
     (void)endpoint;
     if (status == USB_TRANSFER_COMPLETED) {
         s->completed++;
+        s->last_length = transferred;
         if (!(s->address & USB_DEVICE_TO_HOST) && transferred && s->buffer[0] != s->address) {
             s->foreign++;
             s->last_foreign = s->buffer[0];
@@ -267,15 +273,19 @@ static bool registers_as_documented(const char *name) {
     if (!strcmp(name, "out11")) {
         return !(REG(0x1A8) & 15) && !(REG(0x1A9) & 15);  /* FIFOs 0, 1: no endpoint */
     }
-    if (!strcmp(name, "in9_to_15")) {
-        for (uint8_t n = 0; n < 7; n++) {
-            if (EP_MPS(0x180 + 4 * n) != 8) {
+    if (!strcmp(name, "in9_to_12") || !strcmp(name, "in13_to_15")) {
+        uint8_t first = name[2] == '9' ? 1 : 5, last = name[2] == '9' ? 4 : 7;
+        for (uint8_t n = first; n <= last; n++) {
+            if (EP_MPS(0x17C + 4 * n) != 8) {
                 return false;
             }
         }
         return true;
     }
-    /* out9_to_15: endpoint maps 1-2, FIFO maps 0-1, FIFOs 0-1 disabled. */
+    if (!strcmp(name, "out13_to_15")) {
+        return true;  /* FIFO control/status: does not read back; see the csr note */
+    }
+    /* out9_to_12: endpoint maps 1-2, FIFO maps 0-1, FIFOs 0-1 disabled. */
     return REG(0x1A0) == 64 && !REG(0x1A1) && !(REG(0x1A8) & 15) && !(REG(0x1A9) & 15) &&
            !(REG(0x1AC) & 0x20) && !(REG(0x1AD) & 0x20);
 }
@@ -299,11 +309,11 @@ static void finish_case(void) {
     for (uint8_t i = 0; i < current->n; i++) {
         const struct slot *s = &slots[i];
         uint8_t expect = current->eps[i].expect;
-        /* completed/cancelled/failed; cancelled is the queued transfer the
-         * new configuration ended. */
+        /* completed/cancelled/failed/bytes of the last completed; cancelled
+         * is the queued transfer the new configuration ended. */
         if (used < sizeof(detail)) {
-            used += snprintf(detail + used, sizeof(detail) - used, "%02X:%u/%u/%u ", s->address,
-                             s->completed, s->cancelled, s->failed);
+            used += snprintf(detail + used, sizeof(detail) - used, "%02X:%u/%u/%u/%u ", s->address,
+                             s->completed, s->cancelled, s->failed, s->last_length);
         }
         if ((expect == DEAD && (s->completed || s->failed)) || (expect == WORKS && !s->completed)) {
             as_expected = false;

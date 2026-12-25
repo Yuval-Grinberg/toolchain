@@ -143,14 +143,14 @@ configuration (`base`) after each. Endpoints that must not work take 1 s each.
 |---|---|
 | `epnum.<case>_accepted` | the library reported an error after all |
 | `epnum.<case>_registers` | the controller's registers do not hold what the page says; the `epmap` and `out` notes show them |
-| `epnum.<case>_transfers` | an endpoint listed as dead completed a transfer, or one listed as working did not (note: completed/cancelled/failed per endpoint) |
+| `epnum.<case>_transfers` | an endpoint listed as dead completed a transfer, or one listed as working did not (note: completed/cancelled/failed/last length per endpoint) |
 | `epnum.<case>_own_packets` | a packet arrived on another endpoint (or, in `ep7_ep8`, OUT 8's did not arrive on OUT 4) |
 | `host.<case>` | as `_transfers`, seen from the PC |
 | `host.base_after_<case>` | the damage outlives a new SET_CONFIGURATION: the page does not say so yet |
 
-What the library's code does not settle is only noted, not tested: see
-`host.epnum_notes` and the program's notes for OUT 1 after its maximum packet
-size was overwritten (`in9`, `two_in9`), and for IN 9 as one of two endpoints.
+What is not predicted is only noted: the supported endpoints next to several
+unsupported ones (`host.epnum_notes`). The registers that OUT 13 to 15
+overwrite do not read back, so `out13_to_15` cannot check them.
 `epnum-high` overwrites the controller's FIFO registers, so run it last, with
 nothing unsaved in RAM. If the calculator hangs, the screen names the case.
 Both write LEPNUM: fetch it after each scenario.
