@@ -40,6 +40,9 @@ Script = Callable[["Host"], Generator[Optional[Event], Event, None]]
 
 class Host(Peer):
     host = True
+    # A real controller takes an OUT packet into its FIFO and the host is done;
+    # here bulk_out ends when the program reads it.
+    acks_into_fifo = False
     TICK_US = 1000
 
     def __init__(self, script: Script):
@@ -268,7 +271,7 @@ class Host(Peer):
             ev = yield self._dma_reply(ev, chunk)
         return TransferStatus.COMPLETED
 
-    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 500):
+    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 500, mps: int = 64):
         """Collect IN data until length bytes or a short packet. Returns (status, data)."""
         received = bytearray()
         deadline = self.ms + timeout_ms

@@ -144,7 +144,7 @@ configuration (`base`) after each. Endpoints that must not work take 1 s each.
 | `epnum.<case>_accepted` | the library reported an error after all |
 | `epnum.<case>_registers` | the controller's registers do not hold what the page says; the `epmap` and `out` notes show them |
 | `epnum.<case>_transfers` | an endpoint listed as dead completed a transfer, or one listed as working did not (note: completed/cancelled/failed per endpoint) |
-| `epnum.<case>_own_packets` | a packet for one endpoint arrived on another: the page does not say so yet |
+| `epnum.<case>_own_packets` | a packet arrived on another endpoint (or, in `ep7_ep8`, OUT 8's did not arrive on OUT 4) |
 | `host.<case>` | as `_transfers`, seen from the PC |
 | `host.base_after_<case>` | the damage outlives a new SET_CONFIGURATION: the page does not say so yet |
 

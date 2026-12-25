@@ -150,10 +150,11 @@ class FakeEpnum(FakeCalculator):
         return super().ctrl_transfer(bm, req, value, index, data_or_length, timeout)
 
     def _transfer(self, address):
+        import scenarios
         self.claimed = True
         for a, mps, works in self.cases[self.configured - 1][1]:
             if a == address and works is not False:
-                return bytes([address]) * mps
+                return bytes([works if works not in (True, None, scenarios.LOST) else address]) * mps
         raise USBTimeoutError("Operation timed out", errno_=errno.ETIMEDOUT)
 
     def write(self, ep, data, timeout=None):

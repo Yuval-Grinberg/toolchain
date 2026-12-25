@@ -62,6 +62,7 @@ def _nothing():
 
 class PhysicalHost:
     host = True
+    acks_into_fifo = True
 
     def __init__(self, script, min_timeout_ms: int = 30000, log=print):
         self.script = script
@@ -219,10 +220,10 @@ class PhysicalHost:
         except usb.core.USBError as e:
             return _status(e)
 
-    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 500):
+    def bulk_in(self, endpoint: int, length: int, timeout_ms: int = 500, mps: int = 64):
         yield from _nothing()  # a generator, like Host's methods
         # Ask for whole packets: a packet longer than the request is an overflow.
-        size = max(64, (length + 63) // 64 * 64)
+        size = max(mps, (length + mps - 1) // mps * mps)
         try:
             got = self.dev.read(0x80 | endpoint, size, timeout=self._timeout(timeout_ms))
             return TransferStatus.COMPLETED, bytes(got)

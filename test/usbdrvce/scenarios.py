@@ -528,12 +528,16 @@ def _os_device_script(host):
 
 # epnum: the configurations of epnum/src/main.c, in the same order, as
 # (name, [(endpoint address, max packet, works)]).  works None: not predicted
-# by the library's code, so only shown (host.epnum_notes).
+# by the library's code, so only shown (host.epnum_notes).  LOST: a real
+# controller takes the packet, but the program never gets it.  An address: the
+# read gets that endpoint's packet.
+LOST = "lost"
 _EPNUM_BASE = ("base", [(0x81, 64, True), (0x02, 64, True), (0x83, 8, True)])
 EPNUM_LOW = [
     _EPNUM_BASE,
-    ("ep5_ep6", [(0x81, 64, True), (0x02, 64, True), (0x85, 64, False), (0x06, 64, False)]),
-    ("ep7_ep8", [(0x83, 64, True), (0x04, 64, True), (0x87, 64, False), (0x08, 64, False)]),
+    ("ep5_ep6", [(0x81, 64, True), (0x02, 64, True), (0x85, 64, False), (0x06, 64, LOST)]),
+    ("ep7_ep8", [(0x83, 64, True), (0x04, 64, True), (0x87, 64, False), (0x08, 64, LOST)]),
+    ("in4_in7", [(0x84, 64, True), (0x02, 64, True), (0x87, 64, 0x84)]),
     ("type_after", [(0x81, 64, None), (0x02, 64, True), (0x85, 64, False)]),
     ("type_before", [(0x85, 64, False), (0x02, 64, True), (0x81, 64, True)]),
     ("two_7_8", [(0x08, 64, True), (0x87, 64, True)]),
@@ -571,12 +575,19 @@ def _epnum_script(host, cases):
     def attempt(address, mps):
         """One packet: "ok", or what happened instead."""
         if address & 0x80:
-            status, data = yield from host.bulk_in(address & 0x7F, mps, timeout_ms=200)
+            status, data = yield from host.bulk_in(address & 0x7F, mps, timeout_ms=200, mps=mps)
             if status == done and data == bytes([address]) * mps:
                 return "ok"
             return f"{status} {len(data or b'')} bytes" + (f" from {data[0]:02X}" if data else "")
         status = yield from host.bulk_out(address, bytes([address]) * mps, timeout_ms=200)
         return "ok" if status == done else str(status)
+
+    def as_documented(outcome, works):
+        if works is LOST:
+            return (outcome == "ok") == host.acks_into_fifo
+        if isinstance(works, bool):
+            return (outcome == "ok") == works
+        return outcome.endswith(f" from {works:02X}")
 
     def run_case(value, timeout_ms=10000):
         """(configured, {address: outcomes}).  The endpoints that should work
@@ -590,8 +601,8 @@ def _epnum_script(host, cases):
         outcomes = {}
         host.min_timeout_ms = 1000  # a real host: do not wait 30 s for the dead ones
         for again in (False, True):
-            for address, mps, works in sorted(eps, key=lambda ep: ep[2] is False):
-                if not again or works is not False:
+            for address, mps, works in sorted(eps, key=lambda ep: ep[2] not in (True, None)):
+                if not again or works in (True, None):
                     outcomes.setdefault(address, []).append((yield from attempt(address, mps)))
         host.min_timeout_ms = 5000
         return True, outcomes
@@ -606,7 +617,7 @@ def _epnum_script(host, cases):
         text = " ".join(f"{a:02X}:{'/'.join(o)}" for a, o in outcomes.items())
         test = f"host.base_after_{previous}" if value == 1 and previous else f"host.{name}"
         good = configured and all(
-            works is None or all((o == "ok") == works for o in outcomes[address])
+            works is None or all(as_documented(o, works) for o in outcomes[address])
             for address, _, works in eps)
         r[test] = (good, text if configured else "not configured, or the program did not answer")
         if any(works is None for _, _, works in eps):
@@ -1717,6 +1728,8 @@ ALL: List[Scenario] = [
         cemu_xfail={
             "host.ep7_ep8": "B27: the packet sent to endpoint 6 waited in FIFO 3 (CEmu's reset value of "
                             "the endpoint map) and endpoint 4 gets its status in the next configuration",
+            "epnum.ep7_ep8_own_packets": "B27: CEmu's host sees a read by endpoint 4 and has no data for it",
+            "host.in4_in7": "B27: CEmu's host is handed endpoint 4's packets as endpoint 4's",
         },
         timeout_ms=60000,
         hw_steps=("As for dev, with `pc_host.py epnum --out output`: epnum-host.json, epnum-UTLOG.8xv. Plug in once; the PC does the rest in about a minute."),

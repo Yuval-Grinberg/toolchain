@@ -53,6 +53,8 @@ static const struct test_case low_cases[] = {
                       { IN(5), BULK, 64, DEAD }, { OUT(6), BULK, 64, DEAD } } },
     { "ep7_ep8", 4, { { IN(3), BULK, 64, WORKS }, { OUT(4), BULK, 64, WORKS },
                       { IN(7), BULK, 64, DEAD }, { OUT(8), BULK, 64, DEAD } } },
+    /* Reads of IN 7 take endpoint 4's packets (seen by the host). */
+    { "in4_in7", 3, { { IN(4), BULK, 64, WORKS }, { OUT(2), BULK, 64, WORKS }, { IN(7), BULK, 64, DEAD } } },
     /* Endpoint 5 sets the type of endpoint 1's FIFO, unless 1 comes later. */
     { "type_after", 3, { { IN(1), INTR, 64, UNKNOWN }, { OUT(2), BULK, 64, WORKS }, { IN(5), BULK, 64, DEAD } } },
     { "type_before", 3, { { IN(5), BULK, 64, DEAD }, { OUT(2), BULK, 64, WORKS }, { IN(1), INTR, 64, WORKS } } },
@@ -76,7 +78,7 @@ static const struct test_case high_cases[] = {
                          { OUT(12), BULK, 64, DEAD }, { OUT(13), BULK, 64, DEAD }, { OUT(14), BULK, 64, DEAD },
                          { OUT(15), BULK, 64, DEAD } } },
 };
-#define MAX_CASES 7
+#define MAX_CASES 8
 
 static const struct test_case *cases;
 static uint8_t case_count;
@@ -242,6 +244,11 @@ static bool registers_as_documented(const char *name) {
         return (REG(0x1AA) & 15) == 3 && (REG(0x1AB) & 15) == 4 &&
                REG(0x1AE) == 0x22 && REG(0x1AF) == 0x22;
     }
+    if (!strcmp(name, "in4_in7")) {
+        /* The controller's reset value: 5 to 8 use FIFO 3, endpoint 4's. */
+        return (REG(0x1AB) & 15) == 4 && REG(0x1AF) == 0x22 && REG(0x1A4) == 0x33 &&
+               REG(0x1A5) == 0x33 && REG(0x1A6) == 0x33 && REG(0x1A7) == 0x33;
+    }
     if (!strcmp(name, "type_after")) {
         return REG(0x1AC) == 0x22;  /* bulk, though endpoint 1 is interrupt */
     }
@@ -282,7 +289,8 @@ static void check(const char *what, bool ok, const char *detail) {
 static void finish_case(void) {
     char detail[100];
     size_t used = 0;
-    bool as_expected = true, foreign = false;
+    bool as_expected = true;
+    uint8_t foreign = 0, expected_foreign;
     uint8_t bit;
     if (!current) {
         return;
@@ -306,7 +314,9 @@ static void finish_case(void) {
         }
         if (s->foreign) {
             /* 00: CEmu's host, answering a receive it did not expect. */
-            foreign |= s->last_foreign != 0;
+            if (s->last_foreign) {
+                foreign = s->last_foreign;
+            }
             NOTE("%s: endpoint %02X got %u packets not its own, last from %02X", current->name,
                  s->address, s->foreign, s->last_foreign);
         }
@@ -326,7 +336,9 @@ static void finish_case(void) {
     check("accepted", accepted, "see NOTE");
     check("registers", registers_as_documented(current->name), "see NOTE");
     check("transfers", as_expected, detail);
-    check("own_packets", !foreign, "see NOTE");
+    /* With OUT 4 in use, a packet for OUT 8 arrives there. */
+    expected_foreign = !strcmp(current->name, "ep7_ep8") ? OUT(8) : 0;
+    check("own_packets", foreign == expected_foreign, "see NOTE");
 }
 
 int main(void) {
