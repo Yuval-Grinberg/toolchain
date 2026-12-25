@@ -128,8 +128,9 @@ This only concerns the calculator as a device: as host, it can use any endpoint 
 **Cause.** The controller has four endpoint FIFOs, the buffers that packets pass through, and registers for endpoints 1 to 8 only.
 When the host selects a configuration with more than two endpoints, the library gives endpoint *n* FIFO *n* - 1, so endpoints 5 and up have none.
 It still computes their register addresses from the endpoint number, without a range check, and so writes to registers that belong to something else.
+The controller itself starts with endpoints 5 to 8 pointing at endpoint 4's FIFO.
 
-**What happens.** Nothing reports an error: the host's SET_CONFIGURATION succeeds, :code:`USB_HOST_CONFIGURE_EVENT` arrives, :code:`usb_GetDeviceEndpoint()` returns the endpoint, and transfers can be scheduled on it.
+**What happens.** The library reports no error when the device is configured: the host's SET_CONFIGURATION succeeds, :code:`USB_HOST_CONFIGURE_EVENT` arrives, :code:`usb_GetDeviceEndpoint()` returns the endpoint, and transfers can be scheduled on it.
 Then, depending on the number:
 
 .. list-table::
@@ -139,17 +140,20 @@ Then, depending on the number:
    * - Endpoint
      - Effect
    * - 5 to 8, more than two endpoints
-     - No FIFO serves the endpoint, so its transfers never complete. :code:`usb_Transfer()` blocks until the host resets or reconfigures the calculator, or the cable is unplugged.
-       Endpoint *n* also sets the transfer type of FIFO *n* - 5, which belongs to endpoint *n* - 4. If that endpoint comes earlier in the descriptors and has another type (for example interrupt 1 and bulk 5), its FIFO is left with the wrong type.
+     - The program's transfers never complete: :code:`usb_Transfer()` blocks until the host resets or reconfigures the calculator, or the cable is unplugged.
+       The host may not notice. A packet it sends is accepted into endpoint 4's FIFO: it is lost, or delivered to OUT endpoint 4 if the program uses that. A read returns the data of IN endpoint 4, if the program uses that.
+       Endpoint *n* also sets the transfer type of FIFO *n* - 5, which belongs to endpoint *n* - 4, if that endpoint comes earlier in the descriptors.
    * - 5 to 8, one or two endpoints
-     - The library assigns FIFOs in descriptor order instead, so these should work, but this is untested. Adding a third endpoint breaks them.
+     - These work, because the library then assigns FIFOs in descriptor order. Adding a third endpoint breaks them.
    * - 9 to 15, any number of endpoints
-     - The endpoint does not work, and setting it up damages others.
-       IN endpoint *n* overwrites the maximum packet size of OUT endpoint *n* - 8.
-       OUT endpoints overwrite the registers that assign, configure or reset the FIFOs, so transfers on endpoints 1 to 4 can stall, fail or lose data.
+     - The controller does not answer the host, whose transfers fail at once. The program's transfers never complete, or with one or two endpoints, IN transfers can complete although the host gets nothing.
+       Other endpoints can stop working too. For example, OUT 11 leaves endpoints 1 and 2 without a FIFO: they send nothing, and packets the host sends to them are accepted and lost. IN 9 as one of two endpoints does the same to the other one.
+       IN endpoint *n* also overwrites the maximum packet size of OUT endpoint *n* - 8.
 
-These effects follow from the library's code; they have not been tested on a calculator.
-If a device that seems to enumerate correctly never completes a transfer, check its endpoint numbers first.
+Selecting a configuration that only uses endpoints 1 to 4 makes those work again.
+
+This was tested on a TI-84 Plus CE with OS 5.8.1, as a full-speed device on a Linux PC (:code:`epnum` and :code:`epnum-high` in :code:`test/usbdrvce`).
+If a device that enumerates correctly never completes a transfer, or gets another endpoint's data, check its endpoint numbers first.
 
 Disabled frame list
 ^^^^^^^^^^^^^^^^^^^

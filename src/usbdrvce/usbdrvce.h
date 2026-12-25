@@ -121,8 +121,8 @@ typedef enum usb_event {
   /// have a FIFO.  The FIFOn short packet interrupts below follow that layout.
   /// \warning Number the endpoints in your descriptors 1 to 4.  The library does
   /// not check this: with a higher number the configuration still succeeds, but
-  /// transfers on that endpoint may never complete, and other endpoints may stop
-  /// working.  See "Device role endpoint numbers" under "Known limitations" in
+  /// transfers on that endpoint may never complete, its data may be lost or go
+  /// to another endpoint, and other endpoints may stop working.  See "Device role endpoint numbers" under "Known limitations" in
   /// the documentation.
   USB_HOST_CONFIGURE_EVENT,
   // Raw interrupt events.  They are dispatched for every enabled interrupt of
