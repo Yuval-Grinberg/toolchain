@@ -119,6 +119,11 @@ typedef enum usb_event {
   /// program handles one: the first endpoint FIFO 0, the second FIFO 2.  With
   /// more, endpoint n uses FIFO n-1 with one block, and only endpoints 1 to 4
   /// have a FIFO.  The FIFOn short packet interrupts below follow that layout.
+  /// \warning Number the endpoints in your descriptors 1 to 4.  The library does
+  /// not check this: with a higher number the configuration still succeeds, but
+  /// transfers on that endpoint may never complete, and other endpoints may stop
+  /// working.  See "Device role endpoint numbers" under "Known limitations" in
+  /// the documentation.
   USB_HOST_CONFIGURE_EVENT,
   // Raw interrupt events.  They are dispatched for every enabled interrupt of
   // their kind, in every build.  USB_DEVICE_IDLE_INTERRUPT and
@@ -474,7 +479,10 @@ typedef struct usb_interface_descriptor {
 typedef struct usb_endpoint_descriptor {
   uint8_t  bLength;             /**< 7                                        */
   uint8_t  bDescriptorType;     /**< USB_ENDPOINT_DESCRIPTOR                  */
-  uint8_t  bEndpointAddress;    /**< endpoint direction and number            */
+  uint8_t  bEndpointAddress;    /**< endpoint direction and number; in the
+                                     calculator's own descriptors, only use
+                                     numbers 1 to 4, see
+                                     USB_HOST_CONFIGURE_EVENT                 */
   uint8_t  bmAttributes;        /**< usb_usage_type_t |
                                      usb_synchronization_type_t |
                                      usb_transfer_type_t                      */

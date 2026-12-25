@@ -118,6 +118,39 @@ Device role standard requests
 When :code:`USB_DEFAULT_SETUP_EVENT` returns :code:`USB_SUCCESS`, the library answers the standard requests that a device with one setting per interface needs, and STALLs the rest.
 It does not answer GET_INTERFACE or SET_INTERFACE: a device with alternate settings must answer them in its callback.
 
+Device role endpoint numbers
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+In the descriptors given to :code:`usb_Init()`, number the endpoints 1 to 4 (addresses 0x01 to 0x04 and 0x81 to 0x84).
+Higher numbers are not supported, and the library does not reject them.
+This only concerns the calculator as a device: as host, it can use any endpoint number of the attached device.
+
+**Cause.** The controller has four endpoint FIFOs, the buffers that packets pass through, and registers for endpoints 1 to 8 only.
+When the host selects a configuration with more than two endpoints, the library gives endpoint *n* FIFO *n* - 1, so endpoints 5 and up have none.
+It still computes their register addresses from the endpoint number, without a range check, and so writes to registers that belong to something else.
+
+**What happens.** Nothing reports an error: the host's SET_CONFIGURATION succeeds, :code:`USB_HOST_CONFIGURE_EVENT` arrives, :code:`usb_GetDeviceEndpoint()` returns the endpoint, and transfers can be scheduled on it.
+Then, depending on the number:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
+
+   * - Endpoint
+     - Effect
+   * - 5 to 8, more than two endpoints
+     - No FIFO serves the endpoint, so its transfers never complete. :code:`usb_Transfer()` blocks until the host resets or reconfigures the calculator, or the cable is unplugged.
+       Endpoint *n* also sets the transfer type of FIFO *n* - 5, which belongs to endpoint *n* - 4. If that endpoint comes earlier in the descriptors and has another type (for example interrupt 1 and bulk 5), its FIFO is left with the wrong type.
+   * - 5 to 8, one or two endpoints
+     - The library assigns FIFOs in descriptor order instead, so these should work, but this is untested. Adding a third endpoint breaks them.
+   * - 9 to 15, any number of endpoints
+     - The endpoint does not work, and setting it up damages others.
+       IN endpoint *n* overwrites the maximum packet size of OUT endpoint *n* - 8.
+       OUT endpoints overwrite the registers that assign, configure or reset the FIFOs, so transfers on endpoints 1 to 4 can stall, fail or lose data.
+
+These effects follow from the library's code; they have not been tested on a calculator.
+If a device that seems to enumerate correctly never completes a transfer, check its endpoint numbers first.
+
 Disabled frame list
 ^^^^^^^^^^^^^^^^^^^
 
