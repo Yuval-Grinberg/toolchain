@@ -7,7 +7,8 @@ documentation explains it step by step.
 Plug the calculator into another calculator that runs the `host_echo` example,
 or into a computer. Press [clear] to quit.
 
-This example was tested in the CEmu emulator only, not on a real calculator.
+This example was tested on a TI-84 Plus CE (OS 5.8.1) plugged into a Linux
+computer. The link to a second calculator was not tested.
 
 #### Trying it from a computer
 
