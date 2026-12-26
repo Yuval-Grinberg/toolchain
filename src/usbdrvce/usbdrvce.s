@@ -3755,6 +3755,7 @@ _ExecuteDma.outChainFailed:
 ;       or bus reset)
 ;  hl = ti.mpUsbDevIsr
 ;  a, bc = ?
+.equ cxMaxPktLen, 64	; of the control endpoint, at full speed
 .equ dmaTimeoutTicks, 184	; 184 * 65 536 cycles: 250-251 ms at 48 MHz
 _WaitDma:
 	ld	l, ti.usbDevIsr-0x100
@@ -3790,6 +3791,36 @@ _WaitDma.fail:
 _WaitDma.finished:
 	ld	(hl), ti.bmUsbIntDevDmaFin
 	or	a, a
+	ret
+
+;-------------------------------------------------------------------------------
+; Waits until the host has taken the packet in the CX FIFO and asks for the
+; next one (B30).  Gives up on a bus reset and after dmaTimeoutTicks, as _WaitDma does.
+; Input:
+;  hl = any USB register in 0xE201xx
+; Output:
+;  cf = failed
+;  hl = some USB register in 0xE201xx
+;  a, bc = ?
+_WaitCxIn:
+	ld	a, (ti.mpTmr2Counter+2)
+	ld	c, a
+	ld	b, dmaTimeoutTicks
+_WaitCxIn.loop:
+	or	a, a
+	ld	l, ti.usbCxIsr-0x100
+	bit	ti.bUsbIntCxIn, (hl)
+	ret	nz
+	ld	l, ti.usbDevIsr-0x100
+	bit	ti.bUsbIntDevReset, (hl)
+	scf
+	ret	nz
+	ld	a, (ti.mpTmr2Counter+2)
+	cp	a, c
+	jr	z, _WaitCxIn.loop
+	ld	c, a
+	djnz	_WaitCxIn.loop
+	scf
 	ret
 
 ;-------------------------------------------------------------------------------
@@ -4657,11 +4688,45 @@ _HandleCxSetupInt.langids:
 	jr	z, _HandleCxSetupInt.sendSingleDescriptorHL
 _HandleCxSetupInt.notString:
 	jr	_HandleCxSetupInt.unhandled
+; B30: the CX FIFO takes one packet.  Of a longer DMA the host gets only the
+; first 64 bytes on hardware, so send a packet per DMA, each when the control
+; IN status asks for it (as Linux's fotg210-udc does), and FIN after the last.
+; Waiting for the CX FIFO's empty bit instead lost data on the calculator: up
+; to about the first 20 bytes of the next packet.
+; Input:
+;  de = data
+;  bc = its length
 _HandleCxSetupInt.sendDataStage:
+	ld	iy, 0
+	add	iy, de
+	ld	hl, (setupPacket.wLength)
+	or	a, a
+	sbc.s	hl, bc
+	jr	c, _HandleCxSetupInt.min
+	sbc	hl, hl
+_HandleCxSetupInt.min:
+	add.s	hl, bc
+	ex	de, hl			; de = bytes left
+_HandleCxSetupInt.sendPacket:
+	ld	(ti.mpUsbDmaAddr), iy
+	ld	hl, cxMaxPktLen
+	or	a, a
+	sbc	hl, de
+	jr	c, _HandleCxSetupInt.fullPacket
+	sbc	hl, hl
+_HandleCxSetupInt.fullPacket:
+	ex	de, hl			; de = min(64 - left, 0)
+	add	hl, de			; hl = this packet's length
+	ld	(ti.mpUsbDmaLen), hl
+	push	hl
+	pop	bc
+	add	iy, bc
+	or	a, a
+	sbc	hl, hl
+	sbc	hl, de
+	ex	de, hl			; de = bytes left after it
 	ld	hl, ti.mpUsbDmaFifo
 	ld	(hl), ti.bmUsbDmaCxFifo
-	ld	l, ti.usbDmaAddr-0x100
-	ld	(hl), de
 	ld	l, ti.usbDmaCtrl-0x100
 	ld	a, (setupPacket.bmRequestType)
 	rlca
@@ -4670,22 +4735,21 @@ _HandleCxSetupInt.sendDataStage:
 	and	a, ti.usbDmaMem2Fifo
 	xor	a, (hl)
 	ld	(hl), a
-	inc	l	;ti.usbDmaLen-$100
-	ex	de, hl
-	ld	hl, (setupPacket.wLength)
-	sbc.s	hl, bc
-	jr	c, _HandleCxSetupInt.min
-	sbc	hl, hl
-_HandleCxSetupInt.min:
-	add.s	hl, bc
-	ex	de, hl
-	ld	(hl), de
-	dec	l	;ti.usbDmaCtrl-$100
 	set	ti.bUsbDmaStart, (hl)
 	call	_WaitDma
 	ld	l, ti.usbDmaFifo-0x100
 	ld	(hl), ti.bmUsbDmaNoFifo
-	jp	nc, _HandleCxSetupInt.handled
+	jr	c, _HandleCxSetupInt.sendFailed
+	ld	a, e
+	or	a, d
+	jp	z, _HandleCxSetupInt.handled
+	; A status from before this packet was loaded does not count.  The one
+	; for this packet cannot be there yet: sending it takes over 40 us.
+	ld	l, ti.usbCxIsr-0x100
+	ld	(hl), ti.bmUsbIntCxIn
+	call	_WaitCxIn
+	jr	nc, _HandleCxSetupInt.sendPacket
+_HandleCxSetupInt.sendFailed:
 	; The data stage failed: drop what is left in the FIFO, then STALL, so
 	; the host sees an error instead of a short descriptor.
 	ld	l, ti.usbCxFifo-0x100
