@@ -53,7 +53,7 @@ be given instead of `AUTOTESTER_ROM` and the default `../../clibs.8xg`.
 
 | Group | Scenarios | What they cover |
 |---|---|---|
-| Basics | `init`, `enum`, `replug`, `event`, `timer`, `example-timer` | init and cleanup, enumeration, unplug and replug, event and timer semantics |
+| Basics | `init`, `enum`, `replug`, `event`, `timer` | init and cleanup, enumeration, unplug and replug, event and timer semantics |
 | Transfers | `ctrl`, `bulk`, `intr` | control, bulk and interrupt transfers, errors and retries, interrupt polling |
 | Periodic bandwidth | `sched-fs`, `sched-ls` | which full- and low-speed configurations `usb_SetConfiguration()` accepts |
 | Hubs | `hub` | devices behind a hub, hub events |
@@ -61,6 +61,7 @@ be given instead of `AUTOTESTER_ROM` and the default `../../clibs.8xg`.
 | Long control replies | `dev-desc` | descriptors and app replies of more than one 64-byte packet arrive whole (B30) |
 | Several configurations | `dev-configs` | the host can select each configuration of the calculator, and values that do not exist are refused (B29) |
 | Unsupported endpoint numbers | `epnum`, `epnum-high` | device-role endpoints 5 to 8, and 9 to 15, fail as the documentation says (B27): a PASS means "as documented", not "works" |
+| Shipped examples | `example-timer`, `example-device-echo`, `example-host-echo` | the programs in `examples/library_examples/usbdrvce`, unchanged; the documentation page quotes the last two |
 | Drivers | `msd`, `srl-host`, `srl-device` | msddrvce and srldrvce on top of usbdrvce |
 | OS | `os-none`, `os-idle`, `os-host`, `os-device`, `hwcheck` | the OS's own link working after the program exits; OS entry points the library calls |
 | Performance | `perf`, `perf-6mhz`, `perf-flash10`, `timing` | costs, enumeration timeline, stack and heap use; `timing` checks the harness |
@@ -127,7 +128,9 @@ headers: the Doxygen `\code` blocks of `usbdrvce.h`, `msddrvce.h` and
 `srldrvce.h`, and the C code blocks of their rst pages. A sample with an
 `#include` is compiled as written; any other is compiled as a function body
 after `#include <usbdrvce.h>`, with `hub` and `handle()` declared. It needs
-the CEdev `bin` directory on `PATH` (or `--cc`).
+the CEdev `bin` directory on `PATH` (or `--cc`). The code in the page's
+"Getting started" section is not among them: it is included from the
+`host_echo` and `device_echo` examples, which their scenarios build and run.
 
 The `timing` scenario checks the harness itself. To see a regression
 caught:

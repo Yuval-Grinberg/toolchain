@@ -752,6 +752,54 @@ def _epnum_expected(cases):
             [f"host.{n}" for n in names] + [f"host.base_after_{n}" for n in names[1:]])
 
 
+def _example_device_script(host):
+    """A PC using the device_echo example: identify it, echo, select the
+    configuration again (as a PC's driver does, D30), and echo again."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None and
+                            device[8:12] == bytes([0x34, 0x12, 0x0C, 0xDE]),
+                            host.results.get("enumerate"))
+    status, product = yield from host.get_descriptor(3, 1, 255, langid=0x0409)
+    text = product[2:].decode("utf-16-le", "replace") if product else None
+    r["host.string_descriptor"] = (text == "Echo demo", f"{status} {text!r}")
+    for test in ("host.example_echo", "host.example_echo_after_reconfigure"):
+        status = yield from host.select_configuration(1)
+        ok, log = status == done, [status]
+        yield from host.sleep(10)
+        for size in (1, 40, 63, 64, 64, 5):
+            payload = bytes((size * 3 + i) & 0xFF for i in range(size))
+            status = yield from host.bulk_out(2, payload, timeout_ms=1000)
+            st_in, data = yield from host.bulk_in(1, 64, timeout_ms=1000)
+            ok = ok and status == done and st_in == done and data == payload
+            log.append((size, status, st_in, len(data or b"")))
+        r[test] = (ok, log)
+    r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
+
+
+# The last device of each kind that example-host-echo plugged.
+_EXAMPLE_DEVICES: Dict[str, LoopbackDevice] = {}
+
+
+def _example_device(kind: str, pid: int):
+    def factory():
+        d = LoopbackDevice(nak_when_empty=True, device_desc=device_descriptor(pid=pid))
+        _EXAMPLE_DEVICES[kind] = d
+        return d
+    return factory
+
+
+def _example_host_post_check(ctx):
+    """What the devices got: both messages, and nothing for the wrong device."""
+    got = b"".join(_EXAMPLE_DEVICES["echo"].received) if "echo" in _EXAMPLE_DEVICES else None
+    want = b"Hello from the calculator!And hello again."
+    yield "example.host_messages_received", "PASS" if got == want else "FAIL", repr(got)
+    other = _EXAMPLE_DEVICES.get("other")
+    ok = other is not None and not other.received
+    yield "example.host_sends_nothing_to_others", "PASS" if ok else "FAIL", "" if ok else repr(other and other.received)
+
+
 def _dev_post_check(ctx):
     host = ctx.model
     if not isinstance(host, Host):
@@ -1336,6 +1384,28 @@ ALL: List[Scenario] = [
         name="example-timer",
         program="example-timer",
         expected=["example.timer_terminates"],
+        timeout_ms=30000,
+    ),
+    Scenario(
+        # The shipped device example, which the documentation quotes.
+        name="example-device-echo",
+        program="example-device-echo",
+        factory=lambda: Host(_example_device_script),
+        expected=["example.device_echo_no_error", "host.enumerated", "host.string_descriptor",
+                  "host.example_echo", "host.example_echo_after_reconfigure",
+                  "host.no_unexpected_dma"],
+        post_check=_dev_post_check,
+    ),
+    Scenario(
+        # The shipped host example, which the documentation quotes.
+        name="example-host-echo",
+        program="example-host-echo",
+        factories={"echo": _example_device("echo", 0xDE0C),
+                   "other": _example_device("other", 0x5678)},
+        expected=["example.host_echo", "example.host_other_device_refused",
+                  "example.host_echo_after_replug", "example.host_no_error",
+                  "example.host_messages_received", "example.host_sends_nothing_to_others"],
+        post_check=_example_host_post_check,
         timeout_ms=30000,
     ),
     Scenario(
