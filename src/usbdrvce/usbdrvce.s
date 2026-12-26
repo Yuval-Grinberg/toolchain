@@ -4585,7 +4585,6 @@ _HandleCxSetupInt.findConfigurationDescriptor:
 .rept 3
 	inc	hl
 .endr
-	ld	a, e
 	djnz	_HandleCxSetupInt.findConfigurationDescriptor
 _HandleCxSetupInt.foundConfigurationDescriptor:
 	call	z, _SetFifoMode
