@@ -6,7 +6,8 @@
  * The configurations use different endpoints, and the last one's value is not
  * its position.  In each, the program answers every packet on the OUT endpoint
  * with the same packet on the IN endpoint, its first byte replaced by the
- * value of the configuration the library reported.
+ * value of the configuration the library reported.  It starts from the event
+ * itself, so on a calculator the host need not wait for [enter].
  *
  *   vendor IN 0xC0/0x05  2 bytes, and the program ends
  */
@@ -64,7 +65,7 @@ static void build_descriptors(void) {
 static const uint8_t expected_order[] = { 1, 2, 7, 1, 7, 2, 1 };
 static uint8_t order[16];
 static volatile uint8_t order_count;
-static volatile bool new_selection, finish;
+static volatile bool finish;
 static uint8_t selected;
 static uint32_t last_request;
 static uint8_t end_reply[2] = { 'O', 'K' };
@@ -104,6 +105,22 @@ static usb_error_t received(usb_endpoint_t endpoint, usb_transfer_status_t statu
     return USB_SUCCESS;
 }
 
+static void start_echo(void) {
+    usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
+    for (uint8_t i = 0; i < CONFIGS; i++) {
+        if (table[i].value == selected) {
+            out = usb_GetDeviceEndpoint(host, table[i].eps[0]);
+            in = usb_GetDeviceEndpoint(host, table[i].eps[1]);
+            if (!out || !in) {
+                NOTE("configuration %u: endpoints %p %p", selected, (void *)out, (void *)in);
+                schedule_errors++;
+                return;
+            }
+            receive();
+        }
+    }
+}
+
 static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_data_t *data) {
     (void)data;
     USBTEST_EVENT(event);
@@ -122,25 +139,9 @@ static usb_error_t handler(usb_event_t event, void *event_data, usb_callback_dat
         if ((!order_count || order[order_count - 1] != selected) && order_count < sizeof(order)) {
             order[order_count++] = selected;
         }
-        new_selection = true;
+        start_echo();
     }
     return USB_SUCCESS;
-}
-
-static void start_echo(void) {
-    usb_device_t host = usb_FindDevice(NULL, NULL, USB_SKIP_HUBS);
-    for (uint8_t i = 0; i < CONFIGS; i++) {
-        if (table[i].value == selected) {
-            out = usb_GetDeviceEndpoint(host, table[i].eps[0]);
-            in = usb_GetDeviceEndpoint(host, table[i].eps[1]);
-            if (!out || !in) {
-                NOTE("configuration %u: endpoints %p %p", selected, (void *)out, (void *)in);
-                schedule_errors++;
-                return;
-            }
-            receive();
-        }
-    }
 }
 
 int main(void) {
@@ -153,10 +154,6 @@ int main(void) {
     last_request = usb_GetCycleCounter();
     while (!finish && usbtest_ms_since(last_request) < IDLE_MS) {
         usb_HandleEvents();
-        if (new_selection) {
-            new_selection = false;
-            start_echo();
-        }
     }
     usbtest_pump(100);
     CHECK("configs.host_finished", finish, "no end request from the host");
