@@ -259,6 +259,16 @@ class PhysicalHost:
         except usb.core.USBError as e:
             return _status(e)
 
+    def set_unknown_configuration(self, value: int):
+        # The kernel's own call refuses a value it knows no descriptor for, and
+        # the device would never see it: send it raw.
+        yield from _nothing()  # a generator, like Host's methods
+        try:
+            self.dev.ctrl_transfer(0x00, 0x09, value, 0, None, timeout=self.min_timeout_ms)
+            return TransferStatus.COMPLETED
+        except usb.core.USBError as e:
+            return _status(e)
+
     def enumerate(self, address: int = 1):
         """The descriptors the kernel read: (device, configuration)."""
         status, device = yield from self.get_descriptor(1, length=18)

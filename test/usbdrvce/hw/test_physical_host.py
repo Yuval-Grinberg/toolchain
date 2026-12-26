@@ -164,6 +164,46 @@ class FakeEpnum(FakeCalculator):
         return self._transfer(ep)
 
 
+class FakeConfigs(FakeCalculator):
+    """The dev-configs program (B29).  Like Linux, the kernel's own call
+    refuses unknown configurations, and any while an interface is claimed."""
+
+    def __init__(self):
+        super().__init__()
+        self.claimed = False
+
+    def _device_descriptor(self):
+        import scenarios
+        return super()._device_descriptor()[:17] + bytes([len(scenarios.CONFIG_ENDPOINTS)])
+
+    def set_configuration(self, value):
+        import scenarios
+        if self.claimed:
+            raise USBError("Resource busy", errno_=errno.EBUSY)
+        if value not in scenarios.CONFIG_ENDPOINTS:
+            raise USBError("Invalid argument", errno_=errno.EINVAL)
+        self.configured = value
+
+    def ctrl_transfer(self, bm, req, value, index, data_or_length=None, timeout=None):
+        if (bm, req) == (0xC0, 0x05):
+            return b"OK"
+        return super().ctrl_transfer(bm, req, value, index, data_or_length, timeout)
+
+    def _check(self, ep, which):
+        import scenarios
+        self.claimed = True
+        if ep & 0x7F != scenarios.CONFIG_ENDPOINTS[self.configured][which]:
+            raise USBTimeoutError("Operation timed out", errno_=errno.ETIMEDOUT)
+
+    def write(self, ep, data, timeout=None):
+        self._check(ep, 0)
+        return super().write(ep, bytes([self.configured]) + data[1:], timeout)
+
+    def read(self, ep, size, timeout=None):
+        self._check(ep, 1)
+        return super().read(ep, size, timeout)
+
+
 def _dispose(calc):
     calc.claimed = False
 
@@ -229,6 +269,10 @@ def main() -> int:
     import scenarios
     expect("epnum", run("epnum", FakeEpnum()),
            {t: True for t in scenarios._epnum_expected(scenarios.EPNUM_LOW) if t.startswith("host.")})
+
+    (configs,) = [s for s in scenarios.ALL if s.name == "dev-configs"]
+    expect("dev-configs", run("dev-configs", FakeConfigs()),
+           {t: True for t in configs.expected if t.startswith("host.")})
 
     srl_calc = FakeCalculator(cdc=True)
     srl = run("srl-device", srl_calc)

@@ -111,7 +111,7 @@ press [enter].
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `dev-desc`, `epnum`, `epnum-high`, `os-device`, `bw-dev`,
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `dev-desc`, `dev-configs`, `epnum`, `epnum-high`, `os-device`, `bw-dev`,
      `bw-dev-burst`, `bw-dev-tight`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`,
      `frames-work`, `hsprobe`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
@@ -149,6 +149,14 @@ and with the fix nothing. Two things only the calculator can show:
   empty bit: it passed in CEmu and lost data on the calculator. The `probe`
   notes show the control IN status and the empty bit about 80 us after a
   packet is loaded.
+
+### dev-configs: several configurations (B29)
+
+Plug in once; `pc_host.py` does the rest in a few seconds. It selects each of
+the three configurations in changing order and exchanges data on its
+endpoints. The two values that do not exist are sent as raw control requests,
+because Linux refuses to pass them on through its own call; Linux may log a
+warning about that.
 
 ### epnum, epnum-high: unsupported endpoint numbers (B27)
 

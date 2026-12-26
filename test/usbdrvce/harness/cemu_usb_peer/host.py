@@ -327,6 +327,11 @@ class Host(Peer):
         self.in_queue.clear()  # packets of the old configuration
         return status
 
+    def set_unknown_configuration(self, value: int):
+        """set_configuration with a value that no descriptor has
+        (hw/physical_host.py must go around the kernel)."""
+        return (yield from self.set_configuration(value))
+
     def enumerate(self, address: int = 1):
         """Reset, read the device descriptor, address and configure the device.
 

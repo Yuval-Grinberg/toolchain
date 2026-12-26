@@ -620,6 +620,56 @@ def _dev_desc_script(host):
     r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
 
 
+# dev-configs: what dev-configs/src/main.c presents, value -> (OUT, IN) endpoints.
+CONFIG_ENDPOINTS = {1: (2, 1), 2: (1, 2), 7: (4, 3)}
+CONFIG_ORDER = (1, 2, 7, 1, 7, 2, 1)
+CONFIG_UNKNOWN = (3, 8)  # one between the values in use, one above them
+
+
+def _dev_configs_script(host):
+    """Host side of T-dev-configs (B29): select every configuration, and
+    exchange data on its endpoints; values that do not exist are refused."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None and
+                            device[17] == len(CONFIG_ENDPOINTS), host.results.get("enumerate"))
+
+    def works(value):
+        """The device reports this configuration and echoes on its endpoints."""
+        status, data = yield from host.control(0x80, 0x08, 0, 0, 1)
+        if status != done or data != bytes([value]):
+            return False, f"GET_CONFIGURATION: {status} {data!r}"
+        out, into = CONFIG_ENDPOINTS[value]
+        for i in range(3):
+            packet = bytes((value * 16 + i + n) & 0xFF for n in range(64))
+            status = yield from host.bulk_out(out, packet)
+            if status != done:
+                return False, f"OUT {out}, packet {i}: {status}"
+            status, data = yield from host.bulk_in(into, 64)
+            if status != done or data != bytes([value]) + packet[1:]:
+                return False, f"IN {into}, packet {i}: {status} {bytes(data or b'').hex()}"
+        return True, ""
+
+    host.min_timeout_ms = 5000  # a real host: nobody has to press a key
+    for step, value in enumerate(CONFIG_ORDER, 1):
+        status = yield from host.select_configuration(value)
+        yield from host.sleep(10)
+        result = (False, f"SET_CONFIGURATION: {status}")
+        if status == done:
+            result = yield from works(value)
+        r[f"host.step{step}_configuration_{value}"] = result
+        if step == 3:
+            for unknown in CONFIG_UNKNOWN:
+                status = yield from host.set_unknown_configuration(unknown)
+                r[f"host.unknown_configuration_{unknown}_stalls"] = (
+                    status == TransferStatus.STALLED, status)
+                yield from host.sleep(10)
+            r["host.refusal_changes_nothing"] = yield from works(value)
+    yield from host.control(0xC0, 0x05, 0, 0, 2)
+    r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
+
+
 def _epnum_script(host, cases):
     """Host side of T-epnum (B27): select each configuration, try every
     endpoint, and return to the first one (supported numbers only) after each,
@@ -1798,6 +1848,20 @@ ALL: List[Scenario] = [
         post_check=_dev_post_check,
         timeout_ms=30000,
         hw_steps=("As for dev, with `pc_host.py dev-desc --out output`: dev-desc-host.json, dev-desc-UTLOG.8xv. Plug in once; the PC does the rest."),
+    ),
+    Scenario(
+        # B29: every configuration of a device can be selected, not only the first.
+        name="dev-configs",
+        program="dev-configs",
+        factory=lambda: Host(_dev_configs_script),
+        expected=["configs.init", "configs.host_finished", "configs.events_in_order",
+                  "configs.endpoints_usable", "host.enumerated"] +
+                 [f"host.step{i}_configuration_{v}" for i, v in enumerate(CONFIG_ORDER, 1)] +
+                 [f"host.unknown_configuration_{v}_stalls" for v in CONFIG_UNKNOWN] +
+                 ["host.refusal_changes_nothing", "host.no_unexpected_dma"],
+        post_check=_dev_post_check,
+        timeout_ms=30000,
+        hw_steps=("As for dev, with `pc_host.py dev-configs --out output`: dev-configs-host.json, dev-configs-UTLOG.8xv. Plug in once; the PC does the rest."),
     ),
     Scenario(
         # B27: endpoint numbers 5-8 in the calculator's descriptors behave as

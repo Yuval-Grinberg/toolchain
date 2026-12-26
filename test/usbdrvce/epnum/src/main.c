@@ -15,8 +15,9 @@
  *   vendor IN 0xC0/0x03 wValue n     -> the same; configuration n comes next
  *   vendor IN 0xC0/0x03 wValue 0xFF  -> the same, and the program ends
  *
- * The announcement works around B29: the library only finds the first
- * configuration in the list, so the program puts the next one there.  (The
+ * The announcement lets the test run on libraries without the B29 fix, which
+ * only find the first configuration in the list: the program puts the next
+ * one there.  (The
  * host read the descriptors when it enumerated, in their proper order.)
  *
  * Param high=1 (scenario epnum-high) runs the cases with endpoints 9 to 15,
