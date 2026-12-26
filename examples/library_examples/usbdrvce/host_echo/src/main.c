@@ -1,5 +1,6 @@
 #include <usbdrvce.h>
 
+#include <ti/flags.h>
 #include <ti/getcsc.h>
 #include <ti/screen.h>
 
@@ -155,6 +156,8 @@ static void use_device(usb_device_t device) {
 int main(void) {
     usb_error_t error;
 
+    /* Shells such as Cesium leave this off, and then os_NewLine does not scroll. */
+    os_SetFlag(APP, AUTOSCROLL);
     os_ClrHomeFull();
     print("Plug in the echo device");
     print("CLEAR quits");

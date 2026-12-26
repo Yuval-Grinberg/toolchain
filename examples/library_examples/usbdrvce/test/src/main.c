@@ -397,6 +397,8 @@ int main(void) {
     global_t global;
     usb_error_t error;
     memset(&global, 0, sizeof(global_t));
+    /* Shells such as Cesium leave this off, and then os_NewLine does not scroll. */
+    os_SetFlag(APP, AUTOSCROLL);
     os_SetCursorPos(1, 0);
     if ((error = usb_Init(handleUsbEvent, &global, NULL,
                           USB_DEFAULT_INIT_FLAGS)) == USB_SUCCESS) {
