@@ -42,7 +42,7 @@ int main() {
     }
 
     os_SetCursorPos(NUM_TIMERS + 1, 0);
-    os_PutStrFull("[clear] quits");
+    os_PutStrFull("CLEAR quits");
 
     do {
         done = true;

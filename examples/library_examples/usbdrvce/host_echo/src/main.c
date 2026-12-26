@@ -157,7 +157,7 @@ int main(void) {
 
     os_ClrHomeFull();
     print("Plug in the echo device");
-    print("[clear] quits");
+    print("CLEAR quits");
 
     error = usb_Init(handle_event, NULL, NULL, USB_DEFAULT_INIT_FLAGS);
     while (error == USB_SUCCESS && os_GetCSC() != sk_Clear) {

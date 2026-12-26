@@ -153,7 +153,7 @@ int main(void) {
     usb_error_t error;
 
     os_ClrHomeFull();
-    os_PutStrFull("USB echo, [clear] quits");
+    os_PutStrFull("USB echo, CLEAR quits");
 
     error = usb_Init(handle_event, NULL, &descriptors, USB_DEFAULT_INIT_FLAGS);
     while (error == USB_SUCCESS && os_GetCSC() != sk_Clear) {
