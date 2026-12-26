@@ -70,8 +70,8 @@ static const struct test_case high_cases[] = {
     { "out11", 3, { { IN(1), BULK, 64, DEAD }, { OUT(2), BULK, 64, DEAD }, { OUT(11), BULK, 64, DEAD } } },
     /* IN 9 has a FIFO here: its transfers complete, but the host gets nothing. */
     { "two_in9", 2, { { OUT(1), BULK, 64, DEAD }, { IN(9), BULK, 8, WORKS } } },
-    /* At most 6 endpoints: on the calculator, the library sends only the first
-     * 64 bytes of a longer configuration descriptor (B30). */
+    /* At most 6 endpoints, so that the configuration descriptor fits in one
+     * 64-byte packet: libraries without the B30 fix cut longer ones off. */
     { "in9_to_12", 6, { { OUT(1), BULK, 64, UNKNOWN }, { IN(2), BULK, 64, UNKNOWN },
                         { IN(9), BULK, 8, DEAD }, { IN(10), BULK, 8, DEAD }, { IN(11), BULK, 8, DEAD },
                         { IN(12), BULK, 8, DEAD } } },

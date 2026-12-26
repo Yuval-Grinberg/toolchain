@@ -6,7 +6,8 @@
  *
  * Host side (see _dev_dma_script in scenarios.py): enumerate and configure,
  * then a configuration descriptor whose data stage DMA fails, then one whose
- * DMA is dropped (both must STALL, the second after about 250 ms), then the
+ * DMA is dropped (both must STALL, the second after about 250 ms), the same
+ * for the second packet of a 100-byte string descriptor, then the
  * commands below. Command = vendor OUT 0x40/0x03, no data, wValue = case:
  *   1  bulk IN 8 bytes, DMA dropped:   FAILED|ERROR after about 250 ms
  *   2  bulk IN 8 bytes, DMA error:     FAILED|BUS_ERROR at once
@@ -19,6 +20,19 @@
 #include "usbtest.h"
 
 #include "test_device.h"
+
+/* A second string, 100 bytes: its answer takes two packets (B30). */
+static uint16_t long_string[50] = { sizeof(long_string) | USB_STRING_DESCRIPTOR << 8 };
+static const usb_string_descriptor_t *const dma_strings[] = {
+    &product, (const usb_string_descriptor_t *)long_string,
+};
+static const usb_standard_descriptors_t dma_standard = {
+    .device = &device_descriptor,
+    .configurations = configurations,
+    .langids = &langids,
+    .numStrings = 2,
+    .strings = dma_strings,
+};
 
 static volatile bool configured, command, transfer_done;
 static volatile uint16_t command_case;
@@ -77,7 +91,7 @@ int main(void) {
     uint32_t ms;
 
     NOTE("start");
-    error = usb_Init(handler, NULL, &standard, USB_DEFAULT_INIT_FLAGS);
+    error = usb_Init(handler, NULL, &dma_standard, USB_DEFAULT_INIT_FLAGS);
     CHECK("dev.init", error == USB_SUCCESS, "usb_Init -> %d", error);
     REQUEST("plug");
     usbtest_wait(&configured, 5000);

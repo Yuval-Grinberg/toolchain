@@ -99,6 +99,11 @@ to `output/bw-dev-tight-host.json` before `run_hw_tests.py report`.
 The calculator-side figures of a stream include any wait for [enter]; the
 PC's (`*-host.json`) are the bus-side rates.
 
+**Do not replug a calculator that is already connected.** It enumerates as the
+test device when the program starts, and the PC begins at once: unplugging it
+at `REQ plug` then breaks off the test (`dev.bulk_echo` fails). Only wait and
+press [enter].
+
 **Each device-role scenario.**
 1. In WSL: `sudo python3 pc/hw/pc_host.py <scenario> --out output`. It
    waits for the first USB device that appears.
@@ -106,7 +111,7 @@ PC's (`*-host.json`) are the bus-side rates.
    into the PC.
 3. In the administrator terminal, run `usbipd list` and find the calculator
    by its ID:
-   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `epnum`, `epnum-high`, `os-device`, `bw-dev`,
+   - `1234:DE0C`: the test device (`dev`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `dev-desc`, `epnum`, `epnum-high`, `os-device`, `bw-dev`,
      `bw-dev-burst`, `bw-dev-tight`, `bw-dev-4m`, `bw-dev-4m-work`, `frames`,
      `frames-work`, `hsprobe`);
    - `16C0:05E1`: srldrvce's serial device (`srl-device`);
@@ -130,6 +135,20 @@ number.
 `hw/test_physical_host.py` checks the adapter offline. A fake pyusb device
 answers as the library does in CEmu, and each scenario must give CEmu's
 verdicts.
+
+### dev-desc: control replies over 64 bytes (B30)
+
+Plug in once; `pc_host.py` does the rest in a few seconds. The kernel reads
+the 81-byte configuration descriptor when it enumerates the calculator: with
+the bug it logs `config index 1 descriptor too short (expected 81, got 64)`,
+and with the fix nothing. Two things only the calculator can show:
+- `host.string_64` and `host.string_128`: the controller ends a reply that is
+  a multiple of 64 bytes, and shorter than the PC asked for, with a
+  zero-length packet (CEmu's host learns the end from FIN alone);
+- when the next packet may be loaded. A first fix waited for the CX FIFO's
+  empty bit: it passed in CEmu and lost data on the calculator. The `probe`
+  notes show the control IN status and the empty bit about 80 us after a
+  packet is loaded.
 
 ### epnum, epnum-high: unsupported endpoint numbers (B27)
 

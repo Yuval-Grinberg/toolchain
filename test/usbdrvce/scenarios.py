@@ -477,6 +477,17 @@ def _dev_dma_script(host):
                                        240 <= took <= 300,
                                        f"{status} {data!r} after {took} ms (expected ~250)")
     r["host.cx_after_dma_timeout"] = yield from descriptor_ok()
+    # The same in the second packet of a longer answer (B30): string 2, 100 bytes.
+    host.dma_faults[0] = ["pass", "error"]
+    status, data = yield from host.get_descriptor(3, 2, 255, langid=0x0409)
+    r["host.cx_second_dma_error_stalls"] = (status == stalled, f"{status} {data!r}")
+    host.dma_faults[0] = ["pass", "drop"]
+    status, data = yield from host.control(0x80, 0x06, 0x302, 0x0409, 255, timeout_ms=1000)
+    r["host.cx_second_dma_timeout_stalls"] = (status == stalled, f"{status} {data!r}")
+    host.dma_faults[0] = []
+    status, data = yield from host.get_descriptor(3, 2, 255, langid=0x0409)
+    r["host.cx_after_second_dma_faults"] = (status == done and len(data or b"") == 100,
+                                            f"{status} {data!r}")
 
     # Bulk IN through _ExecuteDma; the device checks these (dev.bulk_*).
     acks = []
@@ -512,7 +523,7 @@ def _dev_dma_script(host):
     yield from host.control(0x40, 0x03, 5, 0, 0)
     r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
     r["host.faults_applied"] = ([f for f, _, _ in host.fault_log] ==
-                                ["error", "drop", "drop", "error", "drop"],
+                                ["error", "drop", "error", "drop", "drop", "error", "drop"],
                                 host.fault_log)
 
 
@@ -553,6 +564,60 @@ EPNUM_HIGH = [
     ("out9_to_12", [(0x81, 64, False), (0x02, 64, None)] + [(n, 64, False) for n in range(9, 13)]),
     ("out13_to_15", [(0x81, 64, None), (0x02, 64, None)] + [(n, 64, False) for n in range(13, 16)]),
 ]
+
+
+# dev-desc: what dev-desc/src/main.c presents.
+DESC_STRINGS = {2: 64, 3: 66, 4: 128, 5: 254}  # index -> bytes
+DESC_CONFIG = 81
+DESC_REPLY = 200
+
+
+def _dev_desc_script(host):
+    """Host side of T-dev-desc (B30): control IN data stages over 64 bytes."""
+    r = host.results
+    done = TransferStatus.COMPLETED
+    device, config = yield from host.enumerate(address=5)
+    r["host.enumerated"] = (device is not None and config is not None and device[17] == 2,
+                            host.results.get("enumerate"))
+    endpoints = b"".join(bytes([7, 5, (i // 2 + 1) | (i & 1) << 7, 2, 64, 0, 0]) for i in range(9))
+
+    def config_ok(data, length):
+        return (data is not None and len(data) == length and
+                data[:6] == bytes([9, 2, DESC_CONFIG, 0, 1, 2])[:length] and
+                data[18:] == endpoints[:max(length - 18, 0)])
+
+    def got(status, data):
+        return f"{status} {len(data or b'')} bytes {bytes(data or b'').hex()}"
+
+    # 255: the host asks for more than there is, and a short packet ends it.
+    for asked in (9, 64, 65, DESC_CONFIG, 255):
+        status, data = yield from host.get_descriptor(2, 1, asked)
+        r[f"host.config_asked_{asked}"] = (
+            status == done and config_ok(data, min(asked, DESC_CONFIG)), got(status, data))
+    # A multiple of 64, shorter than asked for, ends with a zero-length packet.
+    for index, length in DESC_STRINGS.items():
+        text = "".join(chr(ord("A") + (index - 2 + c) % 26) for c in range(1, length // 2))
+        status, data = yield from host.get_descriptor(3, index, 255, langid=0x0409)
+        r[f"host.string_{length}"] = (
+            status == done and data == bytes([length, 3]) + text.encode("utf-16-le"),
+            got(status, data))
+    bad = []
+    for i in range(50):
+        status, data = yield from host.get_descriptor(2, 1, DESC_CONFIG)
+        if status != done or not config_ok(data, DESC_CONFIG):
+            bad.append((i, got(status, data)))
+    r["host.config_50_times"] = (not bad, f"{len(bad)} bad, first {bad[:1]}")
+    bad = []
+    for i in range(20):
+        status, data = yield from host.control(0xC0, 0x04, 0, 0, DESC_REPLY)
+        if status != done or data != bytes(range(DESC_REPLY)):
+            bad.append((i, got(status, data)))
+    r["host.app_reply_200"] = (not bad, f"{len(bad)} bad, first {bad[:1]}")
+    yield from host.control(0xC0, 0x06, 0, 0, 128)  # only measured: the "probe" notes
+    status, data = yield from host.get_descriptor(1, length=18)
+    r["host.control_still_works"] = (status == done and data == device, got(status, data))
+    yield from host.control(0xC0, 0x05, 0, 0, 2)
+    r["host.no_unexpected_dma"] = (not host.unexpected, host.unexpected[:3])
 
 
 def _epnum_script(host, cases):
@@ -1656,7 +1721,9 @@ ALL: List[Scenario] = [
                   "dev.configured_after_reset",
                   "host.enumerated", "host.set_configuration", "host.cx_dma_error_stalls",
                   "host.cx_after_dma_error", "host.cx_dma_timeout_stalls",
-                  "host.cx_after_dma_timeout", "host.bulk_after_dma_faults",
+                  "host.cx_after_dma_timeout", "host.cx_second_dma_error_stalls",
+                  "host.cx_second_dma_timeout_stalls", "host.cx_after_second_dma_faults",
+                  "host.bulk_after_dma_faults",
                   "host.commands_acked", "host.enumerated_after_reset_during_dma",
                   "host.no_unexpected_dma", "host.faults_applied"],
         post_check=_dev_post_check,
@@ -1717,6 +1784,20 @@ ALL: List[Scenario] = [
         params={"halt": 1, "eps": 3},
         timeout_ms=15000,
         hw_steps=("As for dev-halt, with `sudo python3 pc/hw/pc_host.py dev-halt-3ep --out output`: dev-halt-3ep-host.json, dev-halt-3ep-UTLOG.8xv."),
+    ),
+    Scenario(
+        # B30: control replies longer than one packet arrive whole.
+        name="dev-desc",
+        program="dev-desc",
+        factory=lambda: Host(_dev_desc_script),
+        expected=["desc.init", "desc.host_finished", "desc.app_reply_completed", "host.enumerated"] +
+                 [f"host.config_asked_{n}" for n in (9, 64, 65, DESC_CONFIG, 255)] +
+                 [f"host.string_{n}" for n in DESC_STRINGS.values()] +
+                 ["host.config_50_times", "host.app_reply_200", "host.control_still_works",
+                  "host.no_unexpected_dma"],
+        post_check=_dev_post_check,
+        timeout_ms=30000,
+        hw_steps=("As for dev, with `pc_host.py dev-desc --out output`: dev-desc-host.json, dev-desc-UTLOG.8xv. Plug in once; the PC does the rest."),
     ),
     Scenario(
         # B27: endpoint numbers 5-8 in the calculator's descriptors behave as

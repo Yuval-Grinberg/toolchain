@@ -58,6 +58,7 @@ be given instead of `AUTOTESTER_ROM` and the default `../../clibs.8xg`.
 | Periodic bandwidth | `sched-fs`, `sched-ls` | which full- and low-speed configurations `usb_SetConfiguration()` accepts |
 | Hubs | `hub` | devices behind a hub, hub events |
 | Device role | `dev`, `dev-dma`, `dev-halt`, `dev-3ep`, `dev-halt-3ep`, `stale`, `stale-fifo` | the calculator as a device under a scripted host; the `-3ep` variants add an unused third endpoint, so the library keeps one block per FIFO instead of two (`dev.fifo_layout` checks which) |
+| Long control replies | `dev-desc` | descriptors and app replies of more than one 64-byte packet arrive whole (B30) |
 | Unsupported endpoint numbers | `epnum`, `epnum-high` | device-role endpoints 5 to 8, and 9 to 15, fail as the documentation says (B27): a PASS means "as documented", not "works" |
 | Drivers | `msd`, `srl-host`, `srl-device` | msddrvce and srldrvce on top of usbdrvce |
 | OS | `os-none`, `os-idle`, `os-host`, `os-device`, `hwcheck` | the OS's own link working after the program exits; OS entry points the library calls |

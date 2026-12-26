@@ -58,7 +58,7 @@ class Host(Peer):
         self.unexpected: List[str] = []
         self.in_queue: dict = {}  # endpoint -> IN packets that arrived before bulk_in
         # endpoint -> faults for its next device DMAs, in order: "drop" (never
-        # answer it) or "error" (answer with ERRORED). See wait().
+        # answer it), "error" (answer with ERRORED) or "pass" (no fault). See wait().
         self.dma_faults: dict = {}
         self.fault_log: List[Tuple[str, int, int]] = []  # (fault, ms, endpoint)
         self.error: Optional[str] = None
@@ -134,8 +134,8 @@ class Host(Peer):
         ev = first if first is not None else (yield None)
         while True:
             faults = self.dma_faults.get(ev.endpoint) if self._is_dma(ev) else None
-            if faults:
-                fault = faults.pop(0)
+            fault = faults.pop(0) if faults else "pass"
+            if fault != "pass":
                 self.fault_log.append((fault, self.ms, ev.endpoint))
                 if fault == "drop":
                     ev = yield None
