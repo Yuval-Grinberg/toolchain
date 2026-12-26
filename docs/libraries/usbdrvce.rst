@@ -16,12 +16,139 @@ In particular, the following items are known to not work:
 
 Because of these limitations, future library versions may create backward-incompatible changes - however, the likelihood of this is rather low as long as you use the library in a reasonable manner.
 
-.. tip::
-
-    Be sure to look at the provided examples for guidance on how to use this library correctly.
-
 .. contents:: :local:
    :depth: 3
+
+Getting started
+---------------
+
+First decide which end of the cable the calculator is, because the two roles are programmed differently:
+
+- **Host:** the calculator uses another device, such as a flash drive or a keyboard. It needs a USB OTG adapter. Start with `Your first host program`_.
+- **Device:** the calculator is plugged into a computer, and a program there talks to it. Start with `Your first device program`_.
+
+For a flash drive or a serial adapter, use :code:`msddrvce` or :code:`srldrvce` instead: they are built on this library and do the work below for you.
+
+The two programs below are complete examples of the toolchain, in :code:`examples/library_examples/usbdrvce`.
+They are written to talk to each other, and :code:`device_echo` can also be tried with a computer: its readme has a short Python script for that.
+
+====================  ==============================================================
+Example               What it is for
+====================  ==============================================================
+:code:`host_echo`     The place to start as host: find a device, configure it, exchange data
+:code:`device_echo`   The place to start as device: descriptors, and answering the host
+:code:`timer`         Timers that repeat, with your own data attached
+:code:`device_tree`   Listing every connected device, including those behind hubs
+:code:`link_library`  A small library that links two calculators, with either one as host
+:code:`test`          A debugging program that prints every event; not a starting point
+====================  ==============================================================
+
+Your first host program
+^^^^^^^^^^^^^^^^^^^^^^^
+
+A host program goes through these steps:
+
+1. :code:`usb_Init()` starts the library.
+2. The program calls :code:`usb_HandleEvents()` in a loop. When a device is plugged in, the event callback gets :code:`USB_DEVICE_CONNECTED_EVENT` and resets the device.
+3. When :code:`USB_DEVICE_ENABLED_EVENT` arrives, the device can be used. The program reads its descriptors to see what it is, and selects a configuration.
+4. The program transfers data through the endpoints of that configuration.
+5. :code:`usb_Cleanup()` gives USB back to the OS. Always call it before the program ends, even if :code:`usb_Init()` failed.
+
+**Events.** The callback resets a new device, and remembers it once it is enabled:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/host_echo/src/main.c
+    :language: c
+    :start-after: /* [events] */
+    :end-before: /* [events end] */
+
+**Configuration.** Check what the device is, then configure it.
+Only then do its endpoints exist, except for the control endpoint 0:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/host_echo/src/main.c
+    :language: c
+    :start-after: /* [configure] */
+    :end-before: /* [configure end] */
+
+**Transfers.** The blocking functions are the simplest: they return when the transfer is done.
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/host_echo/src/main.c
+    :language: c
+    :start-after: /* [transfers] */
+    :end-before: /* [transfers end] */
+
+**Main loop.** The device can be unplugged at any moment, even in the middle of a transfer.
+:code:`usb_RefDevice()` keeps its handle valid until the program is done with it:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/host_echo/src/main.c
+    :language: c
+    :start-after: /* [main] */
+    :end-before: /* [main end] */
+
+Your first device program
+^^^^^^^^^^^^^^^^^^^^^^^^^
+
+As a device, the calculator does not start anything itself: the host asks, and the program answers.
+
+1. The program describes itself with descriptors, and passes them to :code:`usb_Init()`.
+2. The host reads them and selects a configuration. The library answers those requests, and the callback gets :code:`USB_HOST_CONFIGURE_EVENT`.
+3. The program queues transfers on its endpoints. They complete when the host sends or asks for data.
+4. :code:`usb_Cleanup()` gives USB back to the OS.
+
+**Descriptors.** These must be in RAM, and endpoint numbers must be 1 to 4:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/device_echo/src/main.c
+    :language: c
+    :start-after: /* [descriptors] */
+    :end-before: /* [descriptors end] */
+
+**Events.** Start when the host selects the configuration, each time it does:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/device_echo/src/main.c
+    :language: c
+    :start-after: /* [events] */
+    :end-before: /* [events end] */
+
+**Transfers.** Each callback queues the next transfer, so the echo keeps itself going:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/device_echo/src/main.c
+    :language: c
+    :start-after: /* [transfers] */
+    :end-before: /* [transfers end] */
+
+**Main loop.** Everything happens inside :code:`usb_HandleEvents()`:
+
+.. literalinclude:: ../../examples/library_examples/usbdrvce/device_echo/src/main.c
+    :language: c
+    :start-after: /* [main] */
+    :end-before: /* [main end] */
+
+Directions are always named from the host's side: the calculator as a device receives on OUT endpoints and sends on IN endpoints.
+
+Troubleshooting
+---------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - What you see
+     - What to check
+   * - Nothing happens when a device is plugged in
+     - The program must keep calling :code:`usb_HandleEvents()`, see `Polling, not interrupts`_. As host, it also needs an OTG adapter, and must reset the device when :code:`USB_DEVICE_CONNECTED_EVENT` arrives.
+   * - :code:`USB_ERROR_SYSTEM`
+     - :code:`usb_Init()` was not called or :code:`usb_Cleanup()` already was, or the program enabled timer 3 interrupts.
+   * - :code:`USB_ERROR_INVALID_PARAM` from a transfer
+     - The endpoint is probably :code:`NULL`: :code:`usb_GetDeviceEndpoint()` found none with that address. Did :code:`usb_SetConfiguration()` succeed, and does the address include :code:`USB_DEVICE_TO_HOST` for an IN endpoint?
+   * - :code:`USB_ERROR_NO_MEMORY`
+     - Too many transfers are queued at once, or the init flags give the library too little, see `Memory`_.
+   * - A blocking transfer never returns
+     - The other side has nothing to send, or does not take the data. The library waits for that without a limit. :code:`retries` of 0 also repeats errors for ever, see `Transfers and retries`_. If the program must stay responsive, use :code:`usb_ScheduleTransfer()`.
+   * - As device, transfers are cancelled right after they are queued
+     - The host selected the configuration again. Queue them again on the next :code:`USB_HOST_CONFIGURE_EVENT`, see `Events`_.
+   * - As device, an endpoint never gets its data
+     - Its number must be 1 to 4, see `Device role endpoint numbers`_.
+
+:code:`usb_error_t` in the `API Documentation`_ explains every error value.
 
 How the library works
 ---------------------
