@@ -122,55 +122,119 @@ typedef enum usb_event {
   /// \warning Number the endpoints in your descriptors 1 to 4.  The library does
   /// not check this: with a higher number the configuration still succeeds, but
   /// transfers on that endpoint may never complete, its data may be lost or go
-  /// to another endpoint, and other endpoints may stop working.  See "Device role endpoint numbers" under "Known limitations" in
-  /// the documentation.
+  /// to another endpoint, and other endpoints may stop working.  See "Device
+  /// role endpoint numbers" under "Known limitations" in the documentation.
   USB_HOST_CONFIGURE_EVENT,
-  // Raw interrupt events.  They are dispatched for every enabled interrupt of
-  // their kind, in every build.  USB_DEVICE_IDLE_INTERRUPT and
-  // USB_B_SESSION_END_INTERRUPT are never dispatched: usb_Init() leaves those
-  // interrupts disabled.  A callback that does not use them must still
-  // return USB_SUCCESS for them.
+  /// The controller raised an interrupt of the device role.
+  /// @note This and all the events below are raw interrupts, meant for debugging.
+  /// They are dispatched for every enabled interrupt of their kind, in every
+  /// build.  A callback that does not use them must still return USB_SUCCESS.
   USB_DEVICE_INTERRUPT,
+  /// Raw interrupt: device role, control endpoint group.
   USB_DEVICE_CONTROL_INTERRUPT,
+  /// Raw interrupt: device role, device group.
   USB_DEVICE_DEVICE_INTERRUPT,
+  /// Raw interrupt: OTG group (role, plug and bus power changes).
   USB_OTG_INTERRUPT,
+  /// Raw interrupt: host role group.
   USB_HOST_INTERRUPT,
+  /// Raw interrupt: device role, error in a control transfer.
   USB_CONTROL_ERROR_INTERRUPT,
+  /// Raw interrupt: device role, control transfer aborted.
   USB_CONTROL_ABORT_INTERRUPT,
+  /// Raw interrupt: device role, short packet in FIFO 0.  See
+  /// USB_HOST_CONFIGURE_EVENT for which endpoint uses it.
   USB_FIFO0_SHORT_PACKET_INTERRUPT,
+  /// Raw interrupt: device role, short packet in FIFO 1.  See
+  /// USB_HOST_CONFIGURE_EVENT for which endpoint uses it.
   USB_FIFO1_SHORT_PACKET_INTERRUPT,
+  /// Raw interrupt: device role, short packet in FIFO 2.  See
+  /// USB_HOST_CONFIGURE_EVENT for which endpoint uses it.
   USB_FIFO2_SHORT_PACKET_INTERRUPT,
+  /// Raw interrupt: device role, short packet in FIFO 3.  See
+  /// USB_HOST_CONFIGURE_EVENT for which endpoint uses it.
   USB_FIFO3_SHORT_PACKET_INTERRUPT,
+  /// Raw interrupt: device role, isochronous error.
   USB_DEVICE_ISOCHRONOUS_ERROR_INTERRUPT,
+  /// Raw interrupt: device role, isochronous abort.
   USB_DEVICE_ISOCHRONOUS_ABORT_INTERRUPT,
+  /// Raw interrupt: device role, DMA finished.
   USB_DEVICE_DMA_FINISH_INTERRUPT,
+  /// Raw interrupt: device role, DMA error.
   USB_DEVICE_DMA_ERROR_INTERRUPT,
+  /// Never dispatched: usb_Init() leaves this interrupt disabled.
   USB_DEVICE_IDLE_INTERRUPT,
+  /// Raw interrupt: device role, wakeup.
   USB_DEVICE_WAKEUP_INTERRUPT,
+  /// Raw interrupt: OTG, session request as B device complete.
   USB_B_SRP_COMPLETE_INTERRUPT,
+  /// Raw interrupt: OTG, session request detected as A device.
   USB_A_SRP_DETECT_INTERRUPT,
+  /// Raw interrupt: OTG, bus power error as A device.
   USB_A_VBUS_ERROR_INTERRUPT,
+  /// Never dispatched: usb_Init() leaves this interrupt disabled.
   USB_B_SESSION_END_INTERRUPT,
+  /// Raw interrupt: OTG, overcurrent.
   USB_OVERCURRENT_INTERRUPT,
+  /// Raw interrupt: host role, root port connection changed.
   USB_HOST_PORT_CONNECT_STATUS_CHANGE_INTERRUPT,
+  /// Raw interrupt: host role, root port enabled or disabled.
   USB_HOST_PORT_ENABLE_DISABLE_CHANGE_INTERRUPT,
+  /// Raw interrupt: host role, root port overcurrent changed.
   USB_HOST_PORT_OVERCURRENT_CHANGE_INTERRUPT,
+  /// Raw interrupt: host role, root port resume.
   USB_HOST_PORT_FORCE_PORT_RESUME_INTERRUPT,
+  /// Raw interrupt: host role, host system error.
   USB_HOST_SYSTEM_ERROR_INTERRUPT,
 } usb_event_t;
 
+/**
+ * What most functions return, and what callbacks return to the library.
+ */
 typedef enum usb_error {
+  /// The call succeeded.  For a function that schedules a transfer, this only
+  /// means that it was queued: its callback gets the result.
   USB_SUCCESS,
+  /// Only returned by callbacks, never by the library.  See
+  /// usb_event_callback_t and usb_transfer_callback_t for what it means there.
   USB_IGNORE,
+  /// The library cannot run: usb_Init() was not called or usb_Cleanup() already
+  /// was, timer 3 interrupts are enabled, or the usb controller reported a host
+  /// system error.
   USB_ERROR_SYSTEM,
+  /// An argument is not usable.  Often this is a NULL endpoint, because
+  /// usb_GetDeviceEndpoint() found none with that address.  Also returned for a
+  /// malformed descriptor, or one with an isochronous endpoint.
   USB_ERROR_INVALID_PARAM,
+  /// An interrupt endpoint does not fit in the bus time that is left, or the
+  /// frame list was disabled with USB_INIT_FLSZ_0.
   USB_ERROR_SCHEDULE_FULL,
+  /// The device is not enabled, or was unplugged or disabled during the
+  /// transfer.  Stop using it, and wait for the next device.
   USB_ERROR_NO_DEVICE,
+  /// The library has no free memory block left.  Queue fewer transfers at once
+  /// and handle events so that finished ones are freed, or give the library
+  /// more memory with the usb_init_flags_t.
   USB_ERROR_NO_MEMORY,
+  /// The call is not possible now: it needs the other role, the endpoint still
+  /// has pending transfers, the device is behind a hub, or the transfer is
+  /// isochronous.
   USB_ERROR_NOT_SUPPORTED,
+  /// The device sent more than fits in the buffer.  Make receive buffers a
+  /// multiple of the endpoint's maximum packet size.
   USB_ERROR_OVERFLOW,
+  /// A blocking transfer still had transaction errors after \p retries
+  /// attempts.  It does not mean that the device was slow: a device that has
+  /// nothing to send is waited for without a limit.  More rarely, a transfer
+  /// could not be queued because the controller did not respond within 20 ms.
   USB_ERROR_TIMEOUT,
+  /// A blocking transfer was refused by the device with a STALL, or was
+  /// cancelled.  For a control transfer, a STALL usually means that the device
+  /// does not support the request.
   USB_ERROR_FAILED,
+  /// The library never returns this by itself.  Callbacks can return values from
+  /// here on for the program's own errors: they stop event handling, and the
+  /// function that called the callback returns them unchanged.
   USB_USER_ERROR = 100,
 } usb_error_t;
 
@@ -442,7 +506,7 @@ typedef struct usb_device_descriptor {
 
 typedef struct usb_device_qualifier_descriptor {
   uint8_t  bLength;             /**< 10                                       */
-  uint8_t  bDescriptorType;     /**< USB_DEVICE_QUALIFIER_DESCRIPTOR          */
+  uint8_t  bDescriptorType;     /**< 6 (device qualifier)                     */
   uint16_t bcdUSB;              /**< usb specification version                */
   uint8_t  bDeviceClass;        /**< usb_class_t                              */
   uint8_t  bDeviceSubClass;     /**< usb class specific                       */
@@ -486,8 +550,8 @@ typedef struct usb_endpoint_descriptor {
   uint8_t  bmAttributes;        /**< usb_usage_type_t |
                                      usb_synchronization_type_t |
                                      usb_transfer_type_t                      */
-  uint16_t wMaxPacketSize;      /**  transfer type specific                   */
-  uint8_t  bInterval;           /**  transfer type specific                   */
+  uint16_t wMaxPacketSize;      /**< transfer type specific                   */
+  uint8_t  bInterval;           /**< transfer type specific                   */
 } usb_endpoint_descriptor_t;
 
 typedef struct usb_string_descriptor {
@@ -650,7 +714,8 @@ struct usb_timer {
  * @param data Opaque pointer to be passed to \p handler.
  * @param device_descriptors A pointer to the device descriptors to use, or
  * NULL to use the calculator's defaults.
- * @param flags Which areas of memory to use.
+ * @param flags Which areas of memory to use, the size of the frame list, and
+ * controller timing.  Use USB_DEFAULT_INIT_FLAGS unless you need something else.
  * @return USB_SUCCESS if initialization succeeded.
  * @note This must be called before any other function, and can be called again
  * to cancel all transfers and disable all devices.
@@ -710,8 +775,10 @@ usb_error_t usb_HandleEvents(void);
 usb_error_t usb_WaitForEvents(void);
 
 /**
- * Waits for any interrupt or usb event to occur, then calls any device or
- * transfer callbacks that may have triggered.
+ * Waits for any interrupt or usb event to occur, then calls any device,
+ * transfer or timer callbacks that may have triggered.  Unlike
+ * usb_WaitForEvents(), it also returns after an interrupt that has nothing to do
+ * with usb, so a loop around it can do other things, such as read the keypad.
  * @return An error returned by a callback or USB_SUCCESS.
  */
 usb_error_t usb_WaitForInterrupt(void);
@@ -829,7 +896,8 @@ usb_device_t usb_FindDevice(usb_device_t root, usb_device_t from,
  * from a later usb_HandleEvents().  Behind a hub it returns at once.  Acting as
  * usb device, it returns USB_ERROR_NOT_SUPPORTED.
  * @param device The device to reset.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the reset was done or started, USB_ERROR_NOT_SUPPORTED
+ * in the device role, USB_ERROR_NO_MEMORY, or another error.
  */
 usb_error_t usb_ResetDevice(usb_device_t device);
 
@@ -839,7 +907,8 @@ usb_error_t usb_ResetDevice(usb_device_t device);
  * @note Only the device on the root port can be disabled.  For a device behind
  * a hub this returns USB_ERROR_NOT_SUPPORTED.
  * @param device The device to disable.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the device was disabled, USB_ERROR_NOT_SUPPORTED if it is
+ * behind a hub, or another error.
  */
 usb_error_t usb_DisableDevice(usb_device_t device);
 
@@ -879,7 +948,10 @@ size_t usb_GetConfigurationDescriptorTotalLength(usb_device_t device,
  * @param length The maximum number of bytes to receive.
  * The \p descriptor buffer must be at least this large.
  * @param transferred NULL or returns the number of bytes actually received.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded.  USB_ERROR_FAILED usually means
+ * that the device has no such descriptor, USB_ERROR_NO_DEVICE that it was
+ * unplugged, and USB_ERROR_TIMEOUT that 10 attempts failed.  Can also return
+ * USB_ERROR_OVERFLOW, USB_ERROR_NO_MEMORY or another error.
  */
 usb_error_t usb_GetDescriptor(usb_device_t device, usb_descriptor_type_t type,
                               uint8_t index, void *descriptor, size_t length,
@@ -915,7 +987,8 @@ usb_GetConfigurationDescriptor(/*usb_device_t */device, /*uint8_t */index,     \
  * @param descriptor The new descriptor.
  * @param length The number of bytes in the new descriptor.
  * The \p descriptor buffer must be this large.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_GetDescriptor().
  */
 usb_error_t usb_SetDescriptor(usb_device_t device, usb_descriptor_type_t type,
                               uint8_t index, const void *descriptor,
@@ -950,7 +1023,8 @@ usb_SetConfigurationDescriptor(/*usb_device_t */device, /*uint8_t */index,     \
  * @param length The number of bytes to transfer.
  * The \p descriptor buffer must be at least this large.
  * @param transferred NULL or returns the number of bytes actually received.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_GetDescriptor().
  */
 usb_error_t usb_GetStringDescriptor(usb_device_t device, uint8_t index,
                                     uint16_t langid,
@@ -967,7 +1041,8 @@ usb_error_t usb_GetStringDescriptor(usb_device_t device, uint8_t index,
  * @param descriptor The new descriptor.
  * @param length The number of bytes to transfer.
  * The \p descriptor buffer must be this large.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_GetDescriptor().
  */
 usb_error_t usb_SetStringDescriptor(usb_device_t device, uint8_t index,
                                     uint16_t langid,
@@ -978,7 +1053,8 @@ usb_error_t usb_SetStringDescriptor(usb_device_t device, uint8_t index,
  * Gets the currently active configuration of a device.
  * @param device The device to communicate with.
  * @param index Returns the current configuration value, or 0 if unconfigured.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_GetDescriptor().
  */
 usb_error_t usb_GetConfiguration(usb_device_t device, uint8_t *index);
 
@@ -992,7 +1068,10 @@ usb_error_t usb_GetConfiguration(usb_device_t device, uint8_t *index);
  * @param descriptor A complete combined configuration descriptor fetched with
  * usb_GetDescriptor().
  * @param length The total length of the configuration descriptor.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded.  USB_ERROR_INVALID_PARAM means
+ * that the descriptor is malformed or has an isochronous endpoint, and
+ * USB_ERROR_SCHEDULE_FULL that an interrupt endpoint does not fit.  Otherwise an
+ * error as for usb_GetDescriptor().
  */
 usb_error_t
 usb_SetConfiguration(usb_device_t device,
@@ -1004,7 +1083,8 @@ usb_SetConfiguration(usb_device_t device,
  * @param device The device to communicate with.
  * @param interface Interface index to query.
  * @param alternate_setting Returns the alternate setting in use.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_GetDescriptor().
  */
 usb_error_t usb_GetInterface(usb_device_t device, uint8_t interface,
                              uint8_t *alternate_setting);
@@ -1018,7 +1098,8 @@ usb_error_t usb_GetInterface(usb_device_t device, uint8_t interface,
  * setting to select within a configuration descriptor.
  * @param length The remaining length of the configuration descriptor after
  * the beginning of the \p interface_descriptor.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if the transfer succeeded, or an error as for
+ * usb_SetConfiguration().
  */
 usb_error_t usb_SetInterface(usb_device_t device,
                              const usb_interface_descriptor_t *descriptor,
@@ -1035,7 +1116,9 @@ usb_error_t usb_SetInterface(usb_device_t device,
  * discarded: a transfer scheduled on it in the meantime receives only data
  * sent after the halt is cleared.
  * @param endpoint The endpoint to set the halt condition of.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if it succeeded, USB_ERROR_INVALID_PARAM if it is not a bulk
+ * or interrupt endpoint, USB_ERROR_NOT_SUPPORTED if transfers are pending (host
+ * role), or an error as for usb_GetDescriptor().
  */
 usb_error_t usb_SetEndpointHalt(usb_endpoint_t endpoint);
 
@@ -1050,14 +1133,16 @@ usb_error_t usb_SetEndpointHalt(usb_endpoint_t endpoint);
  * also cleared when the host sends CLEAR_FEATURE(ENDPOINT_HALT); either way
  * the endpoint's data toggle is reset and its FIFO is emptied.
  * @param endpoint The endpoint to clear the halt condition of.
- * @return USB_SUCCESS if the transfer succeeded or an error.
+ * @return USB_SUCCESS if it succeeded, USB_ERROR_INVALID_PARAM if it is not a bulk
+ * or interrupt endpoint, USB_ERROR_NOT_SUPPORTED if transfers are pending (host
+ * role), or an error as for usb_GetDescriptor().
  */
 usb_error_t usb_ClearEndpointHalt(usb_endpoint_t endpoint);
 
 /**
  * Gets the endpoint of a \p device with a given \p address, or NULL if that
  * address is unused.
- * @param device Device to get the user data of.
+ * @param device Device to get the endpoint of.
  * @param address Address of the endpoint to get.
  * @return The specified endpoint or NULL.
  */
@@ -1107,7 +1192,7 @@ size_t usb_GetEndpointMaxPacketSize(usb_endpoint_t endpoint);
 
 /**
  * Gets the interval of an endpoint.
- * @param endpoint The endpoint to get the endpoint of.
+ * @param endpoint The endpoint to get the interval of.
  * @return The actual \c bInterval of an \p endpoint, which is rounded down to
  * the nearest power of two from the descriptor, or 0 for asynchronous
  * endpoints.
@@ -1257,7 +1342,9 @@ usb_error_t usb_Transfer(usb_endpoint_t endpoint, void *buffer, size_t length,
  * freed.
  * @param handler Function to be called when the transfer finishes.
  * @param data Opaque pointer to be passed to the \p handler.
- * @return USB_SUCCESS if the transfer was scheduled or an error.
+ * @return USB_SUCCESS if the transfer was scheduled.  USB_ERROR_INVALID_PARAM
+ * usually means that \p endpoint is NULL, USB_ERROR_NO_DEVICE that the device is
+ * no longer enabled, and USB_ERROR_NO_MEMORY that too many transfers are pending.
  */
 usb_error_t
 usb_ScheduleControlTransfer(usb_endpoint_t endpoint,
@@ -1306,7 +1393,9 @@ usb_ScheduleDefaultControlTransfer(/*usb_device_t */device,                    \
  * usb host where the \c wLength of the setup packet is used instead.
  * @param handler Function to be called when the transfer finishes.
  * @param data Opaque pointer to be passed to the \p handler.
- * @return USB_SUCCESS if the transfer was scheduled or an error.
+ * @return USB_SUCCESS if the transfer was scheduled.  USB_ERROR_INVALID_PARAM
+ * usually means that \p endpoint is NULL, USB_ERROR_NO_DEVICE that the device is
+ * no longer enabled, and USB_ERROR_NO_MEMORY that too many transfers are pending.
  */
 usb_error_t
 usb_ScheduleTransfer(usb_endpoint_t endpoint, void *buffer, size_t length,
