@@ -59,8 +59,9 @@ static char usbtest_log[4096];
 static size_t usbtest_log_len;
 static bool usbtest_log_started;
 
-/* The home screen holds 10 rows of 26 characters, and scrolling it from a
- * program garbles the text. So the harness keeps the last rows itself and
+/* The home screen holds 10 rows of 26 characters, and os_NewLine
+ * garbles it when full if the OS's auto-scroll flag is off, as it is in a
+ * program started from Cesium. So the harness keeps the last rows itself and
  * redraws them: rows 0-8 show the end of the log, wrapped at 26
  * characters, and row 9 the prompt, if any. */
 #define USBTEST_COLS 26
